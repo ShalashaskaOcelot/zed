@@ -46,6 +46,9 @@ here, add a one-line entry to `CHANGELOG.md`, and delete the bug's `bugs.md`
 entry. If a fix failed, leave the bug open with the new finding and keep it
 listed here.
 
+- [ ] Bug #87 — shift-enter focus. Two answers needed: after the jump does `b`
+      or an arrow key still act on the new cell, and what is
+      `repl.notebook_run_landing_mode` set to?
 - [ ] Bug #86 — Interrupt. Search the log for "failed to interrupt kernel via
       OS signal": PRESENT means the signal path broke (a real bug), ABSENT means
       the kernel ignored a good signal. Then check the kernel's `kernel.json`

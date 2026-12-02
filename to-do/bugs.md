@@ -1024,3 +1024,45 @@ bug's entry here (there is no archive dir; the CHANGELOG + commit is the record)
   work, so this is diagnosable without reading the log.
 - **Fix attempted:** none — the two branches need different fixes.
 - **Tested:** n/a
+
+## 87. shift-enter advances but the destination cell loses focus
+
+- **Status:** open (needs two answers to narrow — see below)
+- **Symptom:** (user 2026-12-02, reproducible) `shift-enter` runs the current
+  cell and advances, but the cell it lands on is knocked out of focus. The user
+  first thought it needed the executed cell to have OUTPUT, then retracted that:
+  it happens with no output too, and in all four combinations — markdown →
+  code, code → code, code → markdown, markdown → markdown.
+- **PRE-EXISTING, not from the upstream merge** (verified 2026-12-02):
+  `run_and_advance`, `advance_in_command_mode` and `apply_post_run_landing` are
+  byte-unchanged across the merge, and so is the raw `selected_cell_index`
+  assignment below.
+- **The path, for whoever picks this up:** `run_and_advance` executes the cell,
+  then either `add_code_block` (last cell) or `advance_in_command_mode`, then
+  `apply_post_run_landing`. The landing step re-reads
+  `repl.notebook_run_landing_mode` and calls `enter_edit_mode` or
+  `enter_command_mode`, each of which focuses something — so focus is set TWICE
+  per shift-enter, once by the advance and once by the landing.
+- **One concrete oddity found by inspection:** `advance_in_command_mode` sets
+  `self.selected_cell_index += 1` DIRECTLY rather than going through
+  `set_selected_index`, so unlike every other navigation path it skips
+  `collapse_selection()`. Whether that is the cause or just untidy is not yet
+  established — do not "fix" it blind.
+- **Two answers would narrow this fast:**
+  1. After the jump, does the KEYBOARD still act on the new cell — does `b` add
+     a cell, do the arrow keys move? If YES this is only the selection
+     INDICATOR being wrong and the hunt is in rendering. If NO, focus really is
+     lost and the hunt is in the focus calls above.
+  2. What is `repl.notebook_run_landing_mode` set to? On `edit` (or `remember`
+     from edit mode) the landing focuses the new cell's EDITOR, which is a
+     different code path from `command`, and would also open the possibility
+     that this is bug #71's mechanism — a cell editor that stops being painted
+     loses the keyboard.
+- **Related, and possibly the same thing:**
+  * Bug #17 is a one-off, never-reproduced shift-enter focus jump on a
+    brand-new notebook. This report is reproducible and general, so if #87 is
+    diagnosed, check whether it explains #17 and fold it in.
+  * Bug #71 is a cell in edit mode losing input when scrolled out of view, with
+    virtualization as the suspected cause.
+- **Fix attempted:** none
+- **Tested:** n/a
