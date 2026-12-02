@@ -201,11 +201,17 @@ Implementation verified as far as a machine can: `./script/clippy` clean across
 the workspace, 69 repl tests pass including the layering and dotenv-parsing
 ones. What is left needs a real kernel.
 
-- [ ] **The reported case.** Launch Zed from a shortcut, NOT from a prepared
-      terminal, open the notebook that failed, and run the auth cell. It should
-      now find the variables with no `$env:` dance.
-- [ ] A variable set only in `.envrc` (direnv) reaches a kernel.
-- [ ] A variable set only in `.env` at the worktree root reaches a kernel.
+- [x] **The reported case.** CONFIRMED 2026-12-02 — "the env implementation
+      worked perfectly". The notebook that failed now authenticates and makes
+      real API calls.
+- [ ] A variable set only in `.envrc` (direnv) reaches a kernel. NOT yet
+      confirmed: the reported case was delivered by the `.env` half, so part 1
+      (the shell/direnv environment) has not actually been exercised. Worth one
+      check, since it is the half that fixes launching from a shortcut with no
+      `.env` present.
+- [x] A variable set only in `.env` at the worktree root reaches a kernel.
+      CONFIRMED 2026-12-02 — this is what delivered the reported case, since
+      `APS_CLIENT_ID` lives in the user's `.env`.
 - [ ] Precedence holds: shell/direnv < `.env` < the `env` block in a
       `kernel.json`.
 - [ ] `"env_file": ""` reads no file; a missing `.env` is silent, and a `.env`
