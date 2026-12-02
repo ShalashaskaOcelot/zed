@@ -1799,11 +1799,21 @@ impl NotebookEditor {
             }
         });
 
+        // Resolved lazily here and awaited inside the launch, so the kernel
+        // inherits the same environment a terminal opened in this directory
+        // would get (phase 73).
+        let project_env = crate::kernels::kernel_project_environment(
+            &self.project,
+            &working_directory,
+            cx,
+        );
+
         let kernel_task = match spec {
             KernelSpecification::Jupyter(local_spec) => NativeRunningKernel::new(
                 local_spec,
                 entity_id,
                 working_directory,
+                project_env,
                 fs,
                 view,
                 window,
@@ -1813,6 +1823,7 @@ impl NotebookEditor {
                 env_spec.as_local_spec(),
                 entity_id,
                 working_directory,
+                project_env,
                 fs,
                 view,
                 window,

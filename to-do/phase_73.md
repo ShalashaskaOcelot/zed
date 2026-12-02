@@ -34,23 +34,26 @@ result into the processes it launches.
 
 The real fix, and it brings direnv along for free.
 
-- [ ] Resolve the environment before building the kernel command, the way
+- [x] Resolve the environment before building the kernel command, the way
       `terminals.rs` does (`resolve_directory_environment` →
       `ProjectEnvironment::directory_environment(abs_path, cx)`, which returns a
       `Shared<Task<Option<HashMap<String, String>>>>`). Both kernel launch sites
       can reach a `Project`: `notebook_ui.rs` holds one directly, and `Session`
       can go through its editor.
-- [ ] Thread the resolved map into `NativeRunningKernel::new`, which currently
+- [x] Thread the resolved map into `NativeRunningKernel::new`, which currently
       takes no environment at all. Prefer passing the resolved map over passing
       a `ProjectEnvironment` handle, so the kernel code stays decoupled and
       testable.
-- [ ] Apply it when building the command, UNDER `kernelspec.env`: the
+- [x] Apply it when building the command, UNDER `kernelspec.env`: the
       kernelspec is the more specific source and must win on a clash.
-- [ ] Decide what WSL and remote kernels do. A local shell environment is
+- [x] Decided: LOCAL kernels only. WSL and SSH kernels run on the far side of
+      a boundary where a local shell environment is meaningless, and injecting
+      one could point them at paths that do not exist there. Stated in the
+      helper's doc comment so it is not re-litigated. A local shell environment is
       meaningless on the far side of a WSL or SSH boundary, so the likely answer
       is "local kernels only" — say so explicitly rather than leaving it
       implied.
-- [ ] Unit-test the layering: project env applies, kernelspec env overrides it
+- [x] Unit-test the layering: project env applies, kernelspec env overrides it
       on a clash, and no environment resolving still launches.
 
 ## Part 2 — read a `.env` file

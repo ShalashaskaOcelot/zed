@@ -308,6 +308,39 @@ impl PythonEnvKernelSpecification {
     }
 }
 
+/// The environment a LOCALLY launched kernel should inherit: the login-shell
+/// environment for `working_directory` plus direnv, exactly as Zed already
+/// computes it for terminals, the debugger and the language servers.
+///
+/// Without this a kernel sees only Zed's own process environment, so anything
+/// the user set in their shell profile or `.envrc` is invisible unless they
+/// happened to launch Zed from a shell that had it — which is why running a
+/// notebook from a desktop shortcut behaved differently from running it after
+/// `$env:...` in a terminal (phase 73).
+///
+/// Resolution is lazy: the returned task is awaited at launch, not here, and
+/// `ProjectEnvironment` shares and caches it per directory.
+///
+/// Deliberately NOT used for WSL or SSH kernels. Those run on the far side of a
+/// boundary where a local shell environment is meaningless, and injecting one
+/// would at best do nothing and at worst point the kernel at paths that do not
+/// exist there.
+pub fn kernel_project_environment(
+    project: &Entity<Project>,
+    working_directory: &std::path::Path,
+    cx: &mut App,
+) -> Shared<Task<Option<collections::HashMap<String, String>>>> {
+    let environment = project.read(cx).environment().clone();
+    environment.update(cx, |environment, cx| {
+        environment.directory_environment(working_directory.into(), cx)
+    })
+}
+
+/// Used where no project is reachable, so a kernel still launches.
+pub fn no_project_environment() -> Shared<Task<Option<collections::HashMap<String, String>>>> {
+    Task::ready(None).shared()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KernelSpecification {
     JupyterServer(RemoteKernelSpecification),

@@ -1,4 +1,6 @@
 use anyhow::{Context as _, Result};
+use collections::HashMap;
+use futures::future::Shared;
 use futures::{
     AsyncBufReadExt as _, StreamExt as _,
     channel::mpsc::{self},
@@ -41,7 +43,11 @@ impl Eq for LocalKernelSpecification {}
 
 impl LocalKernelSpecification {
     #[must_use]
-    fn command(&self, connection_path: &PathBuf) -> Result<std::process::Command> {
+    fn command(
+        &self,
+        connection_path: &PathBuf,
+        project_env: Option<&HashMap<String, String>>,
+    ) -> Result<std::process::Command> {
         let argv = &self.kernelspec.argv;
 
         anyhow::ensure!(!argv.is_empty(), "Empty argv in kernelspec {}", self.name);
@@ -60,6 +66,19 @@ impl LocalKernelSpecification {
             } else {
                 cmd.arg(arg);
             }
+        }
+
+        // Order matters: the project environment is the ambient one, so the
+        // kernelspec's own `env` goes on top of it and wins any clash — a
+        // kernelspec is written for this one kernel and is the more specific
+        // source. Logged by COUNT, not by key: this map is the user's shell
+        // environment and does not belong in a log file.
+        if let Some(project_env) = project_env {
+            log::info!(
+                "LocalKernelSpecification: applying project environment to command: {} variables",
+                project_env.len()
+            );
+            cmd.envs(project_env);
         }
 
         if let Some(env) = &self.kernelspec.env {
@@ -116,6 +135,7 @@ impl NativeRunningKernel {
         kernel_specification: LocalKernelSpecification,
         entity_id: EntityId,
         working_directory: PathBuf,
+        project_env: Shared<Task<Option<HashMap<String, String>>>>,
         fs: Arc<dyn Fs>,
         session: WeakEntity<S>,
         window: &mut Window,
@@ -151,7 +171,8 @@ impl NativeRunningKernel {
             fs.atomic_write(connection_path.clone(), content).await?;
 
             let interrupt_mode = kernel_specification.kernelspec.interrupt_mode.clone();
-            let mut cmd = kernel_specification.command(&connection_path)?;
+            let project_env = project_env.await;
+            let mut cmd = kernel_specification.command(&connection_path, project_env.as_ref())?;
             cmd.current_dir(&working_directory);
 
             let mut process = util::process::Child::spawn_interruptible(
@@ -607,5 +628,84 @@ mod test {
             kernels.iter().map(|c| c.name.clone()).collect::<Vec<_>>(),
             vec!["deno", "python"]
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec_with_env(
+        env: Option<std::collections::HashMap<String, String>>,
+    ) -> LocalKernelSpecification {
+        LocalKernelSpecification {
+            name: "python3".into(),
+            path: PathBuf::from("/kernels/python3"),
+            kernelspec: JupyterKernelspec {
+                argv: vec![
+                    "python".into(),
+                    "-m".into(),
+                    "ipykernel_launcher".into(),
+                    "-f".into(),
+                    "{connection_file}".into(),
+                ],
+                display_name: "Python 3".into(),
+                language: "python".into(),
+                metadata: None,
+                interrupt_mode: None,
+                env,
+            },
+        }
+    }
+
+    fn env_of(cmd: &std::process::Command) -> HashMap<String, String> {
+        cmd.get_envs()
+            .filter_map(|(key, value)| {
+                Some((
+                    key.to_string_lossy().into_owned(),
+                    value?.to_string_lossy().into_owned(),
+                ))
+            })
+            .collect()
+    }
+
+    /// The project environment is the ambient one and the kernelspec is written
+    /// for this one kernel, so on a clash the kernelspec has to win — otherwise
+    /// a stray shell variable could redirect a kernel away from the interpreter
+    /// its spec names.
+    #[test]
+    fn test_kernelspec_env_wins_over_the_project_environment() {
+        let mut kernelspec_env = std::collections::HashMap::new();
+        kernelspec_env.insert("SHARED".to_string(), "from-kernelspec".to_string());
+        kernelspec_env.insert("ONLY_KERNELSPEC".to_string(), "yes".to_string());
+
+        let mut project_env = HashMap::default();
+        project_env.insert("SHARED".to_string(), "from-project".to_string());
+        project_env.insert("APS_CLIENT_ID".to_string(), "from-shell".to_string());
+
+        let spec = spec_with_env(Some(kernelspec_env));
+        let cmd = spec
+            .command(&PathBuf::from("/tmp/connection.json"), Some(&project_env))
+            .expect("the command should build");
+        let env = env_of(&cmd);
+
+        assert_eq!(env.get("SHARED").map(String::as_str), Some("from-kernelspec"));
+        assert_eq!(env.get("ONLY_KERNELSPEC").map(String::as_str), Some("yes"));
+        // The whole point of the phase: a variable that exists only in the
+        // user's shell/direnv environment reaches the kernel.
+        assert_eq!(
+            env.get("APS_CLIENT_ID").map(String::as_str),
+            Some("from-shell")
+        );
+    }
+
+    /// A kernel with no project environment to inherit must still launch.
+    #[test]
+    fn test_command_builds_without_a_project_environment() {
+        let spec = spec_with_env(None);
+        let cmd = spec
+            .command(&PathBuf::from("/tmp/connection.json"), None)
+            .expect("the command should build");
+        assert!(env_of(&cmd).is_empty());
     }
 }

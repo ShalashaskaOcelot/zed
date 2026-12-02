@@ -304,6 +304,18 @@ impl Session {
             repl_session_id = cx.entity_id().to_string(),
         );
 
+        // Same environment a terminal opened in this directory would get
+        // (phase 73). Falls back to none when no project is reachable, so a
+        // kernel still launches.
+        let project_env = self
+            .editor
+            .upgrade()
+            .and_then(|editor| editor.read(cx).project().cloned())
+            .map(|project| {
+                crate::kernels::kernel_project_environment(&project, &working_directory, cx)
+            })
+            .unwrap_or_else(crate::kernels::no_project_environment);
+
         let session_view = cx.entity().downgrade();
 
         let kernel = match self.kernel_specification.clone() {
@@ -311,6 +323,7 @@ impl Session {
                 kernel_specification,
                 entity_id,
                 working_directory,
+                project_env,
                 self.fs.clone(),
                 session_view,
                 window,
@@ -320,6 +333,7 @@ impl Session {
                 env_specification.as_local_spec(),
                 entity_id,
                 working_directory,
+                project_env,
                 self.fs.clone(),
                 session_view,
                 window,
