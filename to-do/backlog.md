@@ -58,62 +58,8 @@ the complete task-by-task detail is in the deleted files — see commit `4174e8b
 
 ## Medium priority
 
-- **Kernels do not get the project environment, and nothing reads `.env`**
-  (user 2026-12-02). A notebook that works in VS Code fails in Zed with
-  `ConfigurationError: client_id must be provided or set the APS_CLIENT_ID
-  environment variable`, and the only workaround is to set the variables with
-  `$env:` in a terminal and launch Zed from that same terminal.
-
-  **Why VS Code works:** its Python extension has a `python.envFile` setting
-  that defaults to `${workspaceFolder}/.env`, reads that file, and injects the
-  variables into the environment of the Python processes it launches, kernels
-  included. It is a documented feature, not an accident.
-
-  **What Zed does instead (verified by inspection 2026-12-02):** the kernel
-  command is built in `native_kernel.rs` and applies ONLY `kernelspec.env`, the
-  `env` block inside `kernel.json`. Everything else is inherited from Zed's own
-  process environment — which is exactly why launching Zed from a prepared
-  terminal works and launching it from a shortcut does not.
-
-  **The gap is bigger than `.env`.** Zed already computes a per-directory
-  environment in `project/src/environment.rs` (the login-shell environment plus
-  direnv, controlled by the `load_direnv` setting). Terminals, the debugger,
-  the LSP store, the git store and the agent servers all consume it. **The
-  `repl` crate does not reference `ProjectEnvironment` anywhere.** So a kernel
-  today misses the shell environment and `.envrc` as well as `.env`.
-
-  Two pieces of work, in this order:
-  1. **Launch kernels with the project environment.** This is the real fix and
-     brings shell env + direnv for free, matching every other subprocess Zed
-     starts. Look at how `terminals.rs` resolves it
-     (`resolve_directory_environment`) and do the same before building the
-     kernel command. Note the environment resolution is ASYNC, and kernel launch
-     is already async, so this should fit.
-  2. **Then add `.env` support**, which is genuinely new — Zed reads dotenv
-     files nowhere, not even for terminals. Worth deciding whether it belongs in
-     the REPL (notebook-scoped, like VS Code's `python.envFile`) or in the
-     project environment (so terminals get it too). The latter is more useful
-     and more invasive; the former is closer to what the user asked for.
-     Either way it needs a setting for the path, defaulting to the worktree's
-     `.env`, and it must NOT log the values — a `.env` holds secrets.
-
-- VS Code-style inline cell controls for `# %%` cells in a `.py` file (user
-  2026-11-23, with a VS Code screenshot). Above each `# %%` marker VS Code
-  renders a small affordance above each cell. The fork wants FOUR entries, in
-  VS Code's style and this order (user 2026-11-23):
-  `Run Cell | Run Above | Run Cell & Below | Debug Cell`
-  — i.e. VS Code's row with `Run Cell & Below` added as the fourth, between
-  Run Above and Debug. Zed currently
-  offers only the toolbar menu (Run Line / Run Selection) and
-  `ctrl-shift-enter`, which runs one cell and moves down — so there is no way to
-  run many cells at once in a script, and no way to run everything above the
-  cursor to get the environment into shape first. **Run Above is the one that
-  matters most**, because it is the direct answer to bug #84's symptom: landing
-  part-way down a file and needing everything before it to have run.
-  The notebook already has `RunCellsAbove` / `RunCellAndBelow` actions; the work
-  is surfacing equivalents for script cells, which upstream's REPL does not do.
-  Check whether `runnable_ranges` (`repl_editor.rs`) can already enumerate the
-  cells above the cursor before designing anything.
+_(empty — the kernel-environment item moved into `phase_73.md` on
+2026-12-02.)_
 
 ## Low priority
 
