@@ -16,8 +16,10 @@ This ledger has built up over months and most of it is unrelated to the merge.
 After absorbing 2057 upstream commits the highest-signal items are the ones
 whose code the merge actually rewrote, so test in this order:
 
-1. **Phase 72** — the merge smoke tests. If these fail nothing else matters.
-2. **Bugs #83 and #84** — both fixed on 2026-11-23, a minute each.
+1. ~~**Phase 72** — the merge smoke tests.~~ DONE 2026-12-02: all passed, so
+   the merge itself is no longer the thing to suspect.
+2. **Bugs #83 and #84** — #84 confirmed; #83 is monitored for want of a
+   notebook with no cell ids.
 3. **The areas the merge rewrote underneath existing features:**
    * Bugs #69 / #70 — table rendering. The Jupyter migration rewrote
      `outputs/table.rs`'s imports (the datatable types moved crates).
@@ -46,9 +48,10 @@ here, add a one-line entry to `CHANGELOG.md`, and delete the bug's `bugs.md`
 entry. If a fix failed, leave the bug open with the new finding and keep it
 listed here.
 
-- [ ] Bug #87 — shift-enter focus. Two answers needed: after the jump does `b`
-      or an arrow key still act on the new cell, and what is
-      `repl.notebook_run_landing_mode` set to?
+- [ ] Bug #87 — shift-enter. ANSWERED 2026-12-02: focus is correct, the new
+      cell IS the focused one. So the complaint is the cell moving out of VIEW,
+      which matches an item declined in August. The open question is now whether
+      the user wants that decision revisited, not a diagnostic.
 - [ ] Bug #86 — Interrupt. Search the log for "failed to interrupt kernel via
       OS signal": PRESENT means the signal path broke (a real bug), ABSENT means
       the kernel ignored a good signal. Then check the kernel's `kernel.json`
@@ -90,9 +93,7 @@ listed here.
       the notebook comes back (with the unsaved changes it was holding) instead
       of the tab silently disappearing. It will be blank-plus-your-changes,
       since the file itself is gone.
-- [ ] Bug #75 — Create a new notebook, type something, quit Zed, reopen: it
-      comes back WITH the dirty marker, not looking saved. Editing and undoing
-      back to the restored state should leave it dirty throughout.
+
 - [ ] Bug #77 — Page-wise follow with OUTPUT-producing cells (the DataFrame
       notebook that broke it): the running cell now stays on screen as the cells
       above it grow. Watch for the trade-off: scrolling the running cell fully
@@ -100,9 +101,7 @@ listed here.
       continuous. Scrolling while it stays partly visible is fine, and a cell
       taller than the viewport can be scrolled through freely.
 
-- [ ] Bug #79 — SECOND fix. Open a notebook from OUTSIDE every project root,
-      quit Zed, reopen: the tab comes back. (The first fix recreated the
-      worktree but let it be destroyed again before the notebook could open.)
+
 - [ ] Bug #34 — soak test (no direct repro known): create/save/reopen
       notebooks normally over a few sessions; the same file should never
       end up open in two tabs again. (Cause found by inspection: stale
@@ -221,36 +220,6 @@ ones. What is left needs a real kernel.
 - [ ] The setting appears in Settings → REPL & Notebooks → Notebook as
       "Env File".
 - [ ] Not regressed: a kernel still launches in a window with no project open.
-
-## Phase 72 — Merge upstream into the fork
-
-Kind: **mixed**. Implementation complete and verified as far as a machine can:
-`./script/clippy` clean across the whole workspace, 465 gpui + 310 workspace +
-65 repl tests pass, one `async-tungstenite` in the graph, and the user's own
-Windows build of `zed 1.31.0` compiles and runs. What is left is runtime
-behaviour, and a textually clean merge of 2057 commits can still leave the
-notebook broken, so these are mandatory rather than nice to have.
-
-Decisions taken during the merge, and the upstream features deliberately
-deferred, are recorded in `CHANGELOG.md` and commit `a2f67faa9f`.
-
-- [x] Zed launches and a notebook opens. CONFIRMED 2026-11-23.
-- [ ] Select a kernel, run a cell, see output. Restart the kernel. Interrupt a
-      run. PARTIAL 2026-11-23: selecting a kernel and running cells work
-      perfectly. Interrupt appears not to cut a blocking call short — filed as
-      bug #86, which the merge is cleared of. Restart still untested.
-- [x] Run All over a multi-cell notebook with outputs; follow mode behaves.
-      CONFIRMED 2026-11-23.
-- [x] A DataFrame renders in a table output. CONFIRMED 2026-11-23 — "renders
-      are working great", which is the strongest single signal that the
-      nbformat 3.0 / jupyter-zmq-client migration landed correctly.
-- [ ] Save, close, reopen a notebook — including an unsaved one and one outside
-      any project root (the two restore paths from phases 66/69).
-- [ ] The fork's own notebook features still work: cell add/delete/move/convert,
-      command vs edit mode, the kernel strip, the timers.
-- [x] Wheel scrolling still eases and scrolling behaves. CONFIRMED 2026-11-23
-      ("scroll appears fine"). The diagonal-trackpad axis lock was not called
-      out specifically; flag it if a diagonal swipe ever drifts.
 
 ## Phase 70 — Notebook keyboard and control corrections
 

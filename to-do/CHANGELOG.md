@@ -297,7 +297,10 @@ entry rather than archiving it.
   `.env` file via the new `repl.env_file` setting (VS Code's `python.envFile`
   in spirit). Precedence is shell/direnv < `.env` < the kernelspec's own `env`.
   Local kernels only. `PENDING`
-- Phase 72 — Merge upstream into the fork: 2057 upstream commits absorbed from
+- Phase 72 (CONFIRMED 2026-12-02 — kernel restart, save/close/reopen including
+  an unsaved notebook and one outside any project root, and the fork's own cell
+  operations all verified on the merged build; interrupt is tracked separately
+  as bug #86) — Merge upstream into the fork: 2057 upstream commits absorbed from
   the 2026-07-08 fork point, 19 conflicts resolved, and the fork's code migrated
   onto upstream's new Jupyter stack (nbformat 1.2 to 3.0, runtimelib to
   jupyter-zmq-client, async-std dropped). Toolchain 1.95.0 to 1.98.1. The fork
@@ -323,6 +326,14 @@ entry rather than archiving it.
   time, clamped at the end of the notebook. `PENDING`
 
 ## Fixed bugs (confirmed)
+
+- #79 — A notebook opened from outside every project root was dropped on
+  restart, because the invisible single-file worktree recreated for it is held
+  only weakly and was destroyed before the notebook could open. Confirmed
+  2026-12-02.
+- #75 — A restored unsaved notebook came back looking saved, so its unsaved
+  content could be lost without a prompt. It now restores dirty. Confirmed
+  2026-12-02.
 
 - #84 — The toolbar button tooltipped "Start REPL for <kernel>" dispatched
   `repl::Run`, so it executed whichever cell the cursor was in instead of just

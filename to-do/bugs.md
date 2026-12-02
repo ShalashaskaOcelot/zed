@@ -728,24 +728,6 @@ bug's entry here (there is no archive dir; the CHANGELOG + commit is the record)
   present at open time.
 - **Tested:** no — needs user confirmation.
 
-## 75. A restored unsaved notebook doesn't show as dirty
-
-- **Status:** fix attempted - untested
-- **Symptom:** (user 2026-08-11) Create a new notebook, type something (dirty
-  marker appears, correct), quit Zed, reopen. The notebook is restored with its
-  content but shows NO dirty marker. Typing brings the marker back; undoing back
-  to the restored state removes it again. Anything unsaved should read as dirty,
-  because it always has unsaved changes.
-- **Analysis (2026-08-11):** the same trap phase 69 fixed for file-backed
-  notebooks, missed for untitled ones. Rebuilding a notebook from stored JSON
-  makes those cells their own baseline, so `has_structural_changes` and
-  `has_content_changes` both read clean — the notebook looks identical to what
-  it was "loaded" from, even though that was the DB and not a file.
-- **Fix attempted (2026-08-11):** set `restored_unsaved_changes` (phase 69's
-  explicit marker) on the untitled restore path too, so a restored untitled
-  notebook is dirty from the moment it appears until it is saved.
-- **Tested:** no — needs user confirmation.
-
 ## 76. Restoring unsaved changes over a file edited elsewhere says nothing
 
 - **Status:** open
@@ -811,29 +793,6 @@ bug's entry here (there is no archive dir; the CHANGELOG + commit is the record)
 - **Fix attempted (2026-08-11):** `GUTTER_WIDTH` 30 → 38 (so the column is 31px)
   and the count no longer wraps. Four digits will still not fit; the user
   explicitly accepted that rather than push every cell's content further right.
-- **Tested:** no — needs user confirmation.
-
-## 79. Loose notebooks still don't restore after a restart
-
-- **Status:** fix attempted - untested
-- **Symptom:** (user 2026-08-11, testing phase 69) A notebook opened from OUTSIDE
-  every project root is still not restored when Zed is reopened — phase 69's
-  fallback did not take effect.
-- **Cause (2026-08-11, reproduced in a test):** the fallback itself was right;
-  what it did with the worktree was not. An INVISIBLE worktree is held only
-  WEAKLY by the worktree store (`WorktreeStore::add`: a strong handle is kept
-  only when `retain_worktrees` or the worktree is visible), so it lives exactly
-  as long as someone holds a strong handle. `deserialize` created the worktree,
-  read its id, and let the handle drop — destroying it before `try_open` could
-  open anything in it, which fails with "no such worktree". The per-item
-  `log_err` in session restore then dropped the tab, exactly as before the fix.
-  `Pane::save_item` documents this same trap for out-of-project save-as; this
-  code walked into it.
-- **Fix attempted (2026-08-11):** hold the created worktree until the notebook
-  is open, then drop it (the opened buffer's `File` holds it from that point).
-  Covered by `test_loose_notebook_is_restored`, which drives the real
-  `NotebookEditor::deserialize` against a project with no matching worktree —
-  and which fails with the hold removed.
 - **Tested:** no — needs user confirmation.
 
 ## 81. `d d` does not delete a cell
@@ -985,7 +944,8 @@ bug's entry here (there is no archive dir; the CHANGELOG + commit is the record)
 
 ## 86. Interrupt waits for a blocking call to finish instead of cutting it short
 
-- **Status:** open (needs one log check to classify — see below)
+- **Status:** open — and the symptom is now SHARPER than first reported, which
+  may split this into two problems (see the 2026-12-02 update)
 - **Symptom:** (user 2026-11-23, during the phase-72 merge testing) Interrupting
   a cell no longer stops it immediately: a `time.sleep(10)` interrupted after a
   second runs the full ten seconds. The fork's intent (commit `0ad52d7f9e`,
@@ -1011,7 +971,29 @@ bug's entry here (there is no archive dir; the CHANGELOG + commit is the record)
   `python -m ipykernel_launcher` (`kernels/mod.rs`, `native_kernel.rs:583`), so
   a kernel in the bad form is a REGISTERED kernelspec from
   `jupyter kernelspec list`, not one the fork built.
-- **The two diagnostics that classify this:**
+- **Update 2026-12-02, and it changes the picture.** The user interrupted a
+  long walk several times. The WORK did stop: a tally that had been climbing
+  continuously stopped changing the moment interrupt was hit, and never moved
+  again. But the CELL never left the running state — the elapsed timer kept
+  counting up past 23, 24, 25 minutes with the spinner still going.
+  So "interrupt does nothing" is wrong. Something reached the kernel and halted
+  the work; what did not happen is the cell being told the execution ended.
+  That points at a SECOND and arguably worse bug: a cell stuck in Running after
+  an interrupt. Consider which of these is really being chased:
+  * The kernel never sent (or Zed never routed) the reply that ends the
+    execution — an `ExecuteReply` with `status: "error"` / `"aborted"`, or the
+    `Status: idle` that should follow. Check the log for iopub traffic after the
+    interrupt, and whether the kernel strip goes back to Idle even though the
+    CELL does not.
+  * The user's code runs the walk with `concurrency=4`, so worker threads are
+    involved. A `KeyboardInterrupt` is delivered to the MAIN thread only; if the
+    main thread is blocked joining workers, the kernel can stay busy with the
+    visible work already stopped — which would match this exactly and would NOT
+    be a Zed bug at all.
+  Tell these apart before touching the interrupt code: if the kernel strip
+  reads Idle while the cell reads Running, it is Zed; if the strip also reads
+  Busy, the kernel really is still busy and the fork is reporting it correctly.
+- **The two diagnostics that classify the ORIGINAL report:**
   1. Search the log for `failed to interrupt kernel via OS signal`. PRESENT
      means the signal path itself broke and this is a real fork bug. ABSENT
      means the signal was sent fine and the kernel ignored it.
@@ -1027,7 +1009,9 @@ bug's entry here (there is no archive dir; the CHANGELOG + commit is the record)
 
 ## 87. shift-enter advances but the destination cell loses focus
 
-- **Status:** open (needs two answers to narrow — see below)
+- **Status:** open — but NOT a focus bug. See the 2026-12-02 answer: this is
+  almost certainly the item the user DECLINED on 2026-08-11, now hurting enough
+  to be reported as a defect. Their call whether to revive it.
 - **Symptom:** (user 2026-12-02, reproducible) `shift-enter` runs the current
   cell and advances, but the cell it lands on is knocked out of focus. The user
   first thought it needed the executed cell to have OUTPUT, then retracted that:
@@ -1048,7 +1032,28 @@ bug's entry here (there is no archive dir; the CHANGELOG + commit is the record)
   `set_selected_index`, so unlike every other navigation path it skips
   `collapse_selection()`. Whether that is the cause or just untidy is not yet
   established — do not "fix" it blind.
-- **Two answers would narrow this fast:**
+- **ANSWER 2026-12-02 — focus is fine.** Asked whether the keyboard still acts
+  on the new cell, the user confirmed the new cell IS the focused one and the
+  old one definitely is not. So nothing is losing focus; "out of focus" meant
+  out of VIEW. The cell is correctly selected and focused, and then leaves the
+  viewport.
+- **That makes this the item declined on 2026-08-11**, recorded in `backlog.md`
+  as "keeping the SELECTED cell still while a cell above it grows (shift-enter
+  runs a cell, its output appears and pushes the newly-selected cell out of
+  view)", judged then as more effort than it was worth.
+  **Why it also happens with no output, which is what made it look like a new
+  bug:** growth above the selection is not only output. A cell that has just run
+  gains or changes its status footer (the `✓ 0ms · 13:45:53` line), and a
+  markdown cell switches from editor to rendered. Both change the height of the
+  cell ABOVE the newly-selected one, which is the same mechanism. That is why
+  it shows up in all four cell-type combinations.
+- **If it is revived**, the analysis is already in the backlog entry: the list
+  anchors by item index and paints downward, so growth below the anchor
+  displaces everything after it; holding the selected cell still needs a
+  NEGATIVE `ListOffset::offset_in_item`, which gpui has no notion of. The cheap
+  alternative noted there is to minimally reveal the selected cell after a
+  height change.
+- **Superseded diagnostics** (kept only to show what was ruled out):
   1. After the jump, does the KEYBOARD still act on the new cell — does `b` add
      a cell, do the arrow keys move? If YES this is only the selection
      INDICATOR being wrong and the hunt is in rendering. If NO, focus really is
