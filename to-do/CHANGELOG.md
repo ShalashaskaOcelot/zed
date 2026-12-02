@@ -291,6 +291,12 @@ entry rather than archiving it.
   created), and a global-search hit on a notebook opens the NOTEBOOK — the
   editor asks the project-item registry who claims a path instead of knowing
   about extensions. `PENDING`
+- Phase 73 — Kernels get the project environment, and a `.env` file: kernels
+  now inherit the login-shell environment plus direnv, resolved exactly as Zed
+  already does for terminals, the debugger and the language servers, and read a
+  `.env` file via the new `repl.env_file` setting (VS Code's `python.envFile`
+  in spirit). Precedence is shell/direnv < `.env` < the kernelspec's own `env`.
+  Local kernels only. `PENDING`
 - Phase 72 — Merge upstream into the fork: 2057 upstream commits absorbed from
   the 2026-07-08 fork point, 19 conflicts resolved, and the fork's code migrated
   onto upstream's new Jupyter stack (nbformat 1.2 to 3.0, runtimelib to

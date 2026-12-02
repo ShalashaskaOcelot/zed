@@ -20,8 +20,8 @@ use log;
 use project::{Project, ProjectEntryId, ProjectPath};
 use settings::{NotebookFollowMode, NotebookRunLandingMode, SeedQuerySetting, Settings as _};
 use ui::{
-    CommonAnimationExt, KeyBinding, ScrollAxes, ScrollbarStyle, Scrollbars, Tooltip,
-    WithScrollbar, prelude::*,
+    CommonAnimationExt, KeyBinding, ScrollAxes, ScrollbarStyle, Scrollbars, Tooltip, WithScrollbar,
+    prelude::*,
 };
 use workspace::item::{ItemEvent, SaveOptions, TabContentParams};
 use workspace::notifications::NotificationId;
@@ -1802,11 +1802,9 @@ impl NotebookEditor {
         // Resolved lazily here and awaited inside the launch, so the kernel
         // inherits the same environment a terminal opened in this directory
         // would get (phase 73).
-        let project_env = crate::kernels::kernel_project_environment(
-            &self.project,
-            &working_directory,
-            cx,
-        );
+        let project_env =
+            crate::kernels::kernel_project_environment(&self.project, &working_directory, cx);
+        let env_file = crate::kernels::kernel_env_file(&self.project, cx);
 
         let kernel_task = match spec {
             KernelSpecification::Jupyter(local_spec) => NativeRunningKernel::new(
@@ -1814,6 +1812,7 @@ impl NotebookEditor {
                 entity_id,
                 working_directory,
                 project_env,
+                env_file,
                 fs,
                 view,
                 window,
@@ -1824,6 +1823,7 @@ impl NotebookEditor {
                 entity_id,
                 working_directory,
                 project_env,
+                env_file,
                 fs,
                 view,
                 window,

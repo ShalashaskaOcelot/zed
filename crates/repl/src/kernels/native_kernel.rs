@@ -95,6 +95,35 @@ impl LocalKernelSpecification {
     }
 }
 
+/// Read `path` into a map of variables. A MISSING file is the normal case and
+/// says nothing; a file that exists but cannot be read or parsed is worth one
+/// warning, because the user asked for it and silently ignoring it would look
+/// like the variables simply did not work.
+///
+/// Values are never logged — a `.env` is where secrets live.
+async fn load_env_file(path: Option<PathBuf>, fs: &Arc<dyn Fs>) -> Option<HashMap<String, String>> {
+    let path = path?;
+    if !fs.is_file(&path).await {
+        return None;
+    }
+    match fs.open_sync(&path).await {
+        Ok(file) => {
+            let vars: HashMap<String, String> = dotenvy::from_read_iter(file)
+                .filter_map(Result::ok)
+                .collect();
+            log::info!(
+                "LocalKernelSpecification: applying {} variables from env file {path:?}",
+                vars.len()
+            );
+            Some(vars)
+        }
+        Err(error) => {
+            log::warn!("failed to read env file {path:?}: {error:#}");
+            None
+        }
+    }
+}
+
 // Find a set of open ports. This creates a listener with port set to 0. The listener will be closed at the end when it goes out of scope.
 // There's a race condition between closing the ports and usage by a kernel, but it's inherent to the Jupyter protocol.
 async fn peek_ports(ip: IpAddr) -> Result<[u16; 5]> {
@@ -136,6 +165,7 @@ impl NativeRunningKernel {
         entity_id: EntityId,
         working_directory: PathBuf,
         project_env: Shared<Task<Option<HashMap<String, String>>>>,
+        env_file: Option<PathBuf>,
         fs: Arc<dyn Fs>,
         session: WeakEntity<S>,
         window: &mut Window,
@@ -171,8 +201,16 @@ impl NativeRunningKernel {
             fs.atomic_write(connection_path.clone(), content).await?;
 
             let interrupt_mode = kernel_specification.kernelspec.interrupt_mode.clone();
-            let project_env = project_env.await;
-            let mut cmd = kernel_specification.command(&connection_path, project_env.as_ref())?;
+            // The shell/direnv environment is the ambient layer; a `.env` is
+            // more specific than the ambient shell and less specific than a
+            // kernelspec written for this kernel, so it goes between them.
+            let mut inherited_env = project_env.await.unwrap_or_default();
+            if let Some(from_file) = load_env_file(env_file, &fs).await {
+                inherited_env.extend(from_file);
+            }
+            let inherited_env = (!inherited_env.is_empty()).then_some(inherited_env);
+            let mut cmd =
+                kernel_specification.command(&connection_path, inherited_env.as_ref())?;
             cmd.current_dir(&working_directory);
 
             let mut process = util::process::Child::spawn_interruptible(
@@ -689,7 +727,10 @@ mod tests {
             .expect("the command should build");
         let env = env_of(&cmd);
 
-        assert_eq!(env.get("SHARED").map(String::as_str), Some("from-kernelspec"));
+        assert_eq!(
+            env.get("SHARED").map(String::as_str),
+            Some("from-kernelspec")
+        );
         assert_eq!(env.get("ONLY_KERNELSPEC").map(String::as_str), Some("yes"));
         // The whole point of the phase: a variable that exists only in the
         // user's shell/direnv environment reaches the kernel.
@@ -697,6 +738,60 @@ mod tests {
             env.get("APS_CLIENT_ID").map(String::as_str),
             Some("from-shell")
         );
+    }
+
+    /// A `.env` is more specific than the ambient shell and less specific than
+    /// a kernelspec written for this kernel, so it must sit between them.
+    #[gpui::test]
+    async fn test_env_file_layers_between_the_shell_and_the_kernelspec(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let fs = fs::FakeFs::new(cx.executor());
+        fs.insert_tree(
+            util::path!("/project"),
+            serde_json::json!({
+                ".env": "# a comment\nAPS_CLIENT_ID=from-env-file\nexport SHARED=from-env-file\nQUOTED=\"has spaces\"\n\n",
+            }),
+        )
+        .await;
+
+        let fs: Arc<dyn Fs> = fs;
+        let from_file = load_env_file(Some(util::path!("/project/.env").into()), &fs)
+            .await
+            .expect("the env file should load");
+
+        assert_eq!(
+            from_file.get("APS_CLIENT_ID").map(String::as_str),
+            Some("from-env-file"),
+            "a plain KEY=value is read"
+        );
+        assert_eq!(
+            from_file.get("SHARED").map(String::as_str),
+            Some("from-env-file"),
+            "an `export ` prefix is handled"
+        );
+        assert_eq!(
+            from_file.get("QUOTED").map(String::as_str),
+            Some("has spaces"),
+            "quotes are stripped and the value kept whole"
+        );
+        assert!(!from_file.contains_key("# a comment"));
+    }
+
+    /// A missing `.env` is the normal case and must not be an error.
+    #[gpui::test]
+    async fn test_a_missing_env_file_is_not_an_error(cx: &mut gpui::TestAppContext) {
+        let fs = fs::FakeFs::new(cx.executor());
+        fs.insert_tree(util::path!("/project"), serde_json::json!({}))
+            .await;
+        let fs: Arc<dyn Fs> = fs;
+
+        assert!(
+            load_env_file(Some(util::path!("/project/.env").into()), &fs)
+                .await
+                .is_none()
+        );
+        assert!(load_env_file(None, &fs).await.is_none());
     }
 
     /// A kernel with no project environment to inherit must still launch.

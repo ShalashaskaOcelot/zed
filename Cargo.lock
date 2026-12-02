@@ -15206,6 +15206,7 @@ dependencies = [
  "collections",
  "command_palette_hooks",
  "db",
+ "dotenvy",
  "editor",
  "feature_flags",
  "file_icons",

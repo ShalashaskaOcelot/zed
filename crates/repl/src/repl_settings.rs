@@ -59,6 +59,9 @@ pub struct ReplSettings {
     ///
     /// Default: minimal
     pub notebook_follow_mode: NotebookFollowMode,
+    /// Path to a `.env` file read into a kernel's environment, relative to the
+    /// worktree root unless absolute. `None` reads no file.
+    pub env_file: Option<String>,
     /// Whether Run All zeroes the execution-time tally before it starts.
     ///
     /// NOTE if this is ever revisited: the backlog holds a competing per-cell
@@ -86,6 +89,7 @@ impl Settings for ReplSettings {
             notebook_show_execution_time: repl.notebook_show_execution_time.unwrap_or(false),
             notebook_show_kernel_uptime: repl.notebook_show_kernel_uptime.unwrap_or(false),
             notebook_follow_mode: repl.notebook_follow_mode.unwrap_or_default(),
+            env_file: repl.env_file.clone(),
             notebook_reset_execution_time_on_run_all: repl
                 .notebook_reset_execution_time_on_run_all
                 .unwrap_or(false),

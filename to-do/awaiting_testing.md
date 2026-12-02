@@ -187,6 +187,32 @@ and defects become new backlog/bug items.
       error toast (instead of failing silently). (Needs a machine/session
       where `python3`/`python` isn't on PATH.)
 
+## Phase 73 — Kernels get the project environment, and a `.env` file
+
+Kind: **mixed**. Part 1 is a CHANGE (kernels already had an environment, just
+the wrong one) so if a shell variable still does not reach a kernel the item
+stays open and gets fixed in place. Part 2 is a NEW feature, so once it works
+refinements become new items.
+
+Implementation verified as far as a machine can: `./script/clippy` clean across
+the workspace, 69 repl tests pass including the layering and dotenv-parsing
+ones. What is left needs a real kernel.
+
+- [ ] **The reported case.** Launch Zed from a shortcut, NOT from a prepared
+      terminal, open the notebook that failed, and run the auth cell. It should
+      now find the variables with no `$env:` dance.
+- [ ] A variable set only in `.envrc` (direnv) reaches a kernel.
+- [ ] A variable set only in `.env` at the worktree root reaches a kernel.
+- [ ] Precedence holds: shell/direnv < `.env` < the `env` block in a
+      `kernel.json`.
+- [ ] `"env_file": ""` reads no file; a missing `.env` is silent, and a `.env`
+      that exists but cannot be read warns once with the path.
+- [ ] Nothing secret appears in `zed: open log` after a kernel launch — only
+      counts of variables applied, never names or values from the `.env`.
+- [ ] The setting appears in Settings → REPL & Notebooks → Notebook as
+      "Env File".
+- [ ] Not regressed: a kernel still launches in a window with no project open.
+
 ## Phase 72 — Merge upstream into the fork
 
 Kind: **mixed**. Implementation complete and verified as far as a machine can:

@@ -711,7 +711,9 @@ impl Render for TerminalOutput {
                             return;
                         }
                         if bounds.contains(&event.position) {
-                            terminal.update(cx, |terminal, cx| terminal.mouse_down(event, MouseInputMode::LocalSelection, cx));
+                            terminal.update(cx, |terminal, cx| {
+                                terminal.mouse_down(event, MouseInputMode::LocalSelection, cx)
+                            });
                             this.update(cx, |this, cx| {
                                 this.selecting = true;
                                 cx.notify();
@@ -733,7 +735,9 @@ impl Render for TerminalOutput {
                         {
                             return;
                         }
-                        terminal.update(cx, |terminal, cx| terminal.mouse_drag(event, bounds, MouseInputMode::LocalSelection, cx));
+                        terminal.update(cx, |terminal, cx| {
+                            terminal.mouse_drag(event, bounds, MouseInputMode::LocalSelection, cx)
+                        });
                         this.update(cx, |_, cx| cx.notify());
                     }
                 });
@@ -746,7 +750,9 @@ impl Render for TerminalOutput {
                         {
                             return;
                         }
-                        terminal.update(cx, |terminal, cx| terminal.mouse_up(event, MouseInputMode::LocalSelection, cx));
+                        terminal.update(cx, |terminal, cx| {
+                            terminal.mouse_up(event, MouseInputMode::LocalSelection, cx)
+                        });
                         this.update(cx, |this, cx| {
                             this.selecting = false;
                             cx.notify();

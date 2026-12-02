@@ -6,6 +6,7 @@ use gpui::{App, Entity, Task, WeakEntity, Window};
 use language::LanguageName;
 use log;
 pub use native_kernel::*;
+use settings::Settings as _;
 
 mod remote_kernels;
 use project::{Project, ProjectPath, Toolchains, WorktreeId};
@@ -334,6 +335,35 @@ pub fn kernel_project_environment(
     environment.update(cx, |environment, cx| {
         environment.directory_environment(working_directory.into(), cx)
     })
+}
+
+/// The `.env` file to read into a kernel's environment, when the setting names
+/// one. A relative path resolves against the WORKTREE ROOT, matching VS Code's
+/// `${workspaceFolder}/.env`, rather than against the notebook's own directory:
+/// a project-wide file is what people actually keep, and resolving per-notebook
+/// would make the same notebook behave differently depending on where it sits.
+pub fn kernel_env_file(project: &Entity<Project>, cx: &App) -> Option<PathBuf> {
+    let configured = crate::repl_settings::ReplSettings::get_global(cx)
+        .env_file
+        .clone()?;
+    // An empty string is the documented way to read no file at all. Relying on
+    // a `null` would mean relying on settings-merge semantics that cannot tell
+    // "explicitly cleared" from "not set", and the default is not empty.
+    if configured.trim().is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(configured);
+    if path.is_absolute() {
+        return Some(path);
+    }
+    let root = project
+        .read(cx)
+        .visible_worktrees(cx)
+        .next()?
+        .read(cx)
+        .abs_path()
+        .to_path_buf();
+    Some(root.join(path))
 }
 
 /// Used where no project is reachable, so a kernel still launches.

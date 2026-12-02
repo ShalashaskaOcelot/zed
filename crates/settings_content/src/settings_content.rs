@@ -1561,6 +1561,12 @@ pub struct ReplSettingsContent {
     ///
     /// Default: minimal
     pub notebook_follow_mode: Option<NotebookFollowMode>,
+    /// Path to a `.env` file whose variables are given to Jupyter kernels,
+    /// relative to the worktree root unless absolute. Mirrors VS Code's
+    /// `python.envFile`. Set to an empty string to read no env file.
+    ///
+    /// Default: ".env"
+    pub env_file: Option<String>,
     /// Whether Run All resets the notebook's execution-time tally first, so it
     /// reads as the cost of that one end-to-end pass rather than of everything
     /// run since the kernel started. Only meaningful when

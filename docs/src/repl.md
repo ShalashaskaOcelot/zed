@@ -240,6 +240,36 @@ A third setting changes what the execution timer measures:
 
 With `notebook_reset_execution_time_on_run_all` on (default `false`), Run All zeroes the tally before it starts, so the number is the cost of that one end-to-end pass rather than of everything run since the kernel started. Run Above, Run Below and running a multi-cell selection never reset it — none of them mean "the whole notebook". It only has a visible effect when `notebook_show_execution_time` is on.
 
+### Kernel Environment
+
+Kernels launched by Zed inherit the same environment a terminal opened in that directory would get: your login shell's environment plus anything [direnv](https://direnv.net) exports from an `.envrc`, governed by the existing `load_direnv` setting. This means variables set in your shell profile reach a kernel whether you start Zed from a terminal or from a desktop shortcut.
+
+On top of that, Zed reads a `.env` file, the same idea as VS Code's `python.envFile`:
+
+```json [settings]
+{
+  "repl": {
+    "env_file": ".env"
+  }
+}
+```
+
+The path is relative to the worktree root unless absolute, and a missing file is not an error. Set it to an empty string to read no file at all.
+
+Where the same variable is set in more than one place, the more specific source wins:
+
+1. the shell / direnv environment (most general),
+2. the `.env` file,
+3. the `env` block in the kernel's own `kernel.json` (most specific).
+
+This applies to locally launched kernels. WSL and remote (SSH, Jupyter server) kernels run on the far side of a boundary where a local environment does not apply, so they are unaffected.
+
+<div class="warning">
+
+A `.env` usually holds secrets. Zed never writes these values to its log — only the number of variables applied — but the file itself is ordinary text, so keep it out of version control.
+
+</div>
+
 ## Interactive Input
 
 When code execution requires user input (such as Python's `input()` function), the REPL displays an input prompt below the cell output.

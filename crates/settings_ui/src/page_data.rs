@@ -8222,7 +8222,7 @@ fn terminal_page() -> SettingsPage {
 }
 
 fn repl_page() -> SettingsPage {
-    fn notebook_section() -> [SettingsPageItem; 8] {
+    fn notebook_section() -> [SettingsPageItem; 9] {
         [
             SettingsPageItem::SectionHeader("Notebook"),
             SettingsPageItem::SettingItem(SettingItem {
@@ -8266,6 +8266,20 @@ fn repl_page() -> SettingsPage {
                             .repl
                             .get_or_insert_default()
                             .notebook_follow_mode = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Env File",
+                description: "Path to a file of environment variables given to Jupyter kernels, relative to the worktree root unless absolute. Leave empty to read no file.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("repl.env_file"),
+                    pick: |settings_content| settings_content.repl.as_ref()?.env_file.as_ref(),
+                    write: |settings_content, value, _| {
+                        settings_content.repl.get_or_insert_default().env_file = value;
                     },
                 }),
                 metadata: None,

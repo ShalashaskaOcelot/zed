@@ -257,7 +257,6 @@ where
         self.on_dismiss = Some(on_dismiss);
         self
     }
-
 }
 
 impl KernelPickerDelegate {
