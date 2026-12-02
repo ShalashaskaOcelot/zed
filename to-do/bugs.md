@@ -993,6 +993,25 @@ bug's entry here (there is no archive dir; the CHANGELOG + commit is the record)
   Tell these apart before touching the interrupt code: if the kernel strip
   reads Idle while the cell reads Running, it is Zed; if the strip also reads
   Busy, the kernel really is still busy and the fork is reporting it correctly.
+- **ANSWERED 2026-12-02: the strip read BUSY.** So the "stuck in Running" half
+  is NOT a Zed bug and needs no fix — the kernel genuinely was still busy and
+  the cell showed Running because that was true. Zed was right and the display
+  was honest.
+  It also explains the long walk: that cell runs with `concurrency=4`, and
+  CPython delivers `KeyboardInterrupt` to the MAIN thread only. The visible work
+  stopped (the tally froze) while worker threads, or a main thread blocked
+  joining them, kept the kernel busy. Nothing in the fork can change that; it is
+  how Python threading and interrupts work.
+- **What is still genuinely unverified**, and it is the ORIGINAL claim: whether
+  the fork's OS-signal interrupt still cuts short a simple blocking call. Both
+  observations so far are explained by other causes — one by worker threads,
+  and the earlier one possibly by the kernel announcing in the log that it was
+  launched via the `ipython kernel` entry point, where Ctrl-C does not work.
+  **One test settles it:** a cell containing nothing but `time.sleep(30)`, on
+  an otherwise idle kernel, interrupted once after a second or two. If it stops
+  straight away the fork's instant interrupt is intact and this bug is only ever
+  going to be about kernels and threads. If it runs the full thirty seconds,
+  there is a real regression and the two diagnostics above apply.
 - **The two diagnostics that classify the ORIGINAL report:**
   1. Search the log for `failed to interrupt kernel via OS signal`. PRESENT
      means the signal path itself broke and this is a real fork bug. ABSENT
