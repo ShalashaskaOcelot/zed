@@ -52,12 +52,13 @@ listed here.
       cell IS the focused one. So the complaint is the cell moving out of VIEW,
       which matches an item declined in August. The open question is now whether
       the user wants that decision revisited, not a diagnostic.
-- [ ] Bug #86 — Interrupt. NARROWED 2026-12-02: the "cell stuck in Running"
-      half is resolved and is NOT a Zed bug (the strip read Busy, so the kernel
-      really was busy — worker threads, since Python interrupts only the main
-      thread). One test is left, and it is 30 seconds: a cell containing only
-      `time.sleep(30)` on an idle kernel, interrupted after a second. Stops
-      straight away = the fork's instant interrupt is intact and this closes.
+- [ ] Bug #86 — Interrupt. CONFIRMED a real defect 2026-12-04: `time.sleep(20)`
+      survived ~50 interrupts and finished clean, so nothing reaches the kernel.
+      ONE test now decides the cause: restart Zed completely, and make the very
+      first interrupt of that session be on a fresh kernel running
+      `time.sleep(20)`. Works = the ignore-CTRL+C attribute being inherited by
+      kernels spawned after an earlier interrupt. Fails = the kernelspec's
+      `ipython kernel` entry point.
 - [ ] Bug #85 — Does the "Unable to remove the file to be replaced" toast only
       appear for NOTEBOOK saves, never for `.py` or other text files? And did it
       happen before the upstream merge? Those two answers pick the fix.

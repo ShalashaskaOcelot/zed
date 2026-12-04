@@ -1002,6 +1002,48 @@ bug's entry here (there is no archive dir; the CHANGELOG + commit is the record)
   stopped (the tally froze) while worker threads, or a main thread blocked
   joining them, kept the kernel busy. Nothing in the fork can change that; it is
   how Python threading and interrupts work.
+- **CONFIRMED 2026-12-04 — this is a real defect.** A cell containing only
+  `time.sleep(20)` on an idle kernel, interrupted about FIFTY times, much of it
+  in the first five seconds: it ran the full 20.0s and finished with a tick, not
+  a `KeyboardInterrupt`. A clean completion means no interrupt reached Python at
+  all — this is not a case of the signal arriving and being handled badly.
+- **PRIME SUSPECT: the ignore-CTRL+C attribute is INHERITED BY CHILD
+  PROCESSES.** `send_ctrl_c` (`util/process.rs`) protects Zed from the event it
+  is about to broadcast by calling `SetConsoleCtrlHandler(None, true)`, and does
+  so through a `OnceLock`, i.e. permanently, from the first interrupt onward.
+  The code comments acknowledge the permanence but not the inheritance. Win32
+  documents it plainly: with a NULL handler routine, "a TRUE value causes the
+  calling process to ignore CTRL+C input ... **This attribute of ignoring or
+  handling CTRL+C is inherited by child processes.**"
+  So the sequence is:
+  1. Zed starts; a kernel spawned now inherits NORMAL CTRL+C handling.
+  2. The first interrupt of the session sets the ignore attribute on Zed —
+     permanently. That kernel still responds, because it was spawned earlier.
+  3. Every kernel spawned AFTER that — a restart, a second notebook, a kernel
+     switch — inherits "ignore CTRL+C" and is deaf to `CTRL_C_EVENT` for the
+     rest of the Zed session.
+  That fits the evidence exactly, including why interrupt once seemed to work:
+  the user had interrupted and restarted kernels repeatedly before this test, so
+  the kernel under test was spawned after the attribute was set.
+- **DECISIVE TEST, two minutes:** restart Zed completely, and make the VERY
+  FIRST interrupt of the session be on a fresh kernel running `time.sleep(20)`
+  — no earlier interrupt, no kernel restart beforehand. If that one works, the
+  inheritance is the bug and everything else here is a red herring. If it
+  ALSO fails, the attribute is innocent and the `ipython kernel` entry point
+  below is the live suspect.
+- **Likely fix, if the test confirms it:** install a real no-op handler routine
+  instead of `None`/TRUE. A process with an actual handler is not "ignoring"
+  CTRL+C, and handler ROUTINES are not inherited — only the ignore disposition
+  is — so Zed would still survive the event while children keep normal
+  handling. Avoid the obvious alternative of setting and clearing the attribute
+  around each send: that reintroduces exactly the window the current comment
+  says it was made permanent to avoid.
+- **A second, independent gap worth fixing either way:** the message-based
+  fallback only fires when `send_ctrl_c` returns an ERROR. A kernel that
+  receives the event and ignores it is indistinguishable from success, so
+  nothing else is ever tried. "Sent" is not "had any effect". Whatever the
+  cause here, a kernel that is still busy a moment after the signal should get
+  the control-channel `interrupt_request` as well.
 - **What is still genuinely unverified**, and it is the ORIGINAL claim: whether
   the fork's OS-signal interrupt still cuts short a simple blocking call. Both
   observations so far are explained by other causes — one by worker threads,
