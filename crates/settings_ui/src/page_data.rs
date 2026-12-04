@@ -8222,7 +8222,7 @@ fn terminal_page() -> SettingsPage {
 }
 
 fn repl_page() -> SettingsPage {
-    fn notebook_section() -> [SettingsPageItem; 9] {
+    fn notebook_section() -> [SettingsPageItem; 10] {
         [
             SettingsPageItem::SectionHeader("Notebook"),
             SettingsPageItem::SettingItem(SettingItem {
@@ -8303,6 +8303,29 @@ fn repl_page() -> SettingsPage {
                             .repl
                             .get_or_insert_default()
                             .notebook_reset_execution_time_on_run_all = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Show Line Numbers",
+                description: "Show line numbers in notebook cells. This is the default for every notebook; in a notebook's command mode \"shift-l\" toggles the whole notebook and \"l\" toggles the focused cell.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("repl.notebook_show_line_numbers"),
+                    pick: |settings_content| {
+                        settings_content
+                            .repl
+                            .as_ref()?
+                            .notebook_show_line_numbers
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .repl
+                            .get_or_insert_default()
+                            .notebook_show_line_numbers = value;
                     },
                 }),
                 metadata: None,

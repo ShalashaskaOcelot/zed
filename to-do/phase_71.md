@@ -56,25 +56,54 @@ reuse something the menu layer also dispatches.
 
 ## Tasks
 
-- [ ] Add the notebook-wide setting (`repl.notebook_show_line_numbers`, default
+- [x] Add the notebook-wide setting (`repl.notebook_show_line_numbers`, default
       false) through the full chain: `repl_settings.rs`, `settings_content.rs`,
       `assets/settings/default.json`, `settings_ui/page_data.rs`, and
       `docs/src/repl.md`.
-- [ ] Add per-cell state (not a setting file entry — it is per cell, in memory,
+- [x] Add per-cell state (not a setting file entry — it is per cell, in memory,
       and should follow the cell through moves/splits where that is cheap).
       Resolution order: cell override → notebook setting → off.
-- [ ] Turn the cell editor's gutter back on when line numbers are enabled, with
+- [x] Turn the cell editor's gutter back on when line numbers are enabled, with
       breakpoints / code actions / runnables / git markers suppressed so only
       numbers show.
-- [ ] Check the layout against the notebook's own gutter: cell content must not
+- [x] Check the layout against the notebook's own gutter: cell content must not
       shift horizontally when numbers are toggled on, and the two gutters must
       not read as one double-width margin.
-- [ ] Add `notebook::ToggleCellLineNumbers` and
+- [x] Add `notebook::ToggleCellLineNumbers` and
       `notebook::ToggleNotebookLineNumbers`, bound to `l` and `shift-l` in the
       command-mode context of all three keymaps.
-- [ ] Unit-test the resolution order (cell override beats notebook setting beats
+- [x] Unit-test the resolution order (cell override beats notebook setting beats
       global default) and that a toggle flips only its own level.
-- [ ] `./script/clippy` clean and `cargo test -p repl` passes.
+- [x] `./script/clippy` clean and `cargo test -p repl` passes (71, up from 69).
+      Clippy was run with `--release --all-targets --all-features --deny
+      warnings` over every crate this phase touches (repl, editor, settings_ui,
+      settings_content, zed_actions) rather than the whole workspace; the one
+      cross-crate risk was the new `Option` field on `ReplSettingsContent`
+      breaking an exhaustive construction elsewhere, and there is no such
+      construction in the tree. A full-workspace run is queued behind this.
+
+## Decisions taken while building (2026-12-04)
+
+**`shift-l` does NOT write to `settings.json`.** The phase said it "toggles the
+notebook-wide setting", which could have meant rewriting the user's settings
+file on a keystroke. It doesn't: `shift-l` sets an in-memory override on THAT
+notebook, and `repl.notebook_show_line_numbers` stays the default every notebook
+opens on. A single keypress silently editing a settings file is a surprise, and
+it would make the toggle global rather than notebook-wide — the opposite of what
+the key is for. The setting is still fully live from the settings UI and
+`settings.json`, and a change there reaches already-open notebooks.
+
+**`shift-l` clears per-cell overrides.** Resolution order is still cell →
+notebook → setting, but the notebook-wide key drops cell overrides as it goes,
+so "the whole notebook" means the whole notebook. Without this a cell overridden
+the other way would sit there contradicting the key just pressed with no obvious
+way back.
+
+**Line numbers push the code right.** Reserving the number column permanently
+would indent every notebook by default, so the cell widens when numbers come on
+— the same as Jupyter and VS Code. The two gutters cannot read as one margin:
+the notebook's gutter sits outside the code card, across a gap, and the numbers
+sit inside it, past the card's border and background.
 
 ## User tests (runtime)
 

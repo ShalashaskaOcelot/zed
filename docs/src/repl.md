@@ -240,6 +240,37 @@ A third setting changes what the execution timer measures:
 
 With `notebook_reset_execution_time_on_run_all` on (default `false`), Run All zeroes the tally before it starts, so the number is the cost of that one end-to-end pass rather than of everything run since the kernel started. Run Above, Run Below and running a multi-cell selection never reset it — none of them mean "the whole notebook". It only has a visible effect when `notebook_show_execution_time` is on.
 
+### Line Numbers
+
+Notebook cells hide line numbers by default. To show them in every notebook:
+
+```json [settings]
+{
+  "repl": {
+    "notebook_show_line_numbers": true
+  }
+}
+```
+
+The setting is only the starting point. In a notebook's command mode (press
+`escape` to leave a cell's editor) two keys override it, following Jupyter's own
+convention:
+
+| Key | Effect |
+| --- | --- |
+| `l` | Toggles line numbers on the focused cell alone |
+| `shift-l` | Toggles line numbers for the whole notebook, clearing any per-cell overrides |
+
+Neither key writes back to `settings.json`: the overrides last for as long as
+the notebook is open, and every notebook still opens on whatever
+`notebook_show_line_numbers` says. A cell's own override wins over the
+notebook's, which wins over the setting.
+
+Turning numbers on widens the cell by the number column, so the code shifts
+right — the same as in Jupyter and VS Code. Only the numbers appear: the cell
+gutter never shows breakpoints, code-action icons, runnable arrows or
+git-diff markers.
+
 ### Kernel Environment
 
 Kernels launched by Zed inherit the same environment a terminal opened in that directory would get: your login shell's environment plus anything [direnv](https://direnv.net) exports from an `.envrc`, governed by the existing `load_direnv` setting. This means variables set in your shell profile reach a kernel whether you start Zed from a terminal or from a desktop shortcut.

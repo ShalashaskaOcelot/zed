@@ -2930,6 +2930,12 @@
     // multi-cell selection never reset it — none of them mean "the whole
     // notebook".
     "notebook_reset_execution_time_on_run_all": false,
+    // Whether notebook cells show line numbers. This is only the DEFAULT: in a
+    // notebook's command mode, "shift-l" toggles line numbers for that whole
+    // notebook and "l" toggles them for the focused cell alone. Neither key
+    // writes back here, so the toggles are per-session and this stays the
+    // starting point for every notebook.
+    "notebook_show_line_numbers": false,
   },
   // Vim settings
   "vim": {

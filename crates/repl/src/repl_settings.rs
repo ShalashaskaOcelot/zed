@@ -71,6 +71,11 @@ pub struct ReplSettings {
     ///
     /// Default: false
     pub notebook_reset_execution_time_on_run_all: bool,
+    /// Whether notebook cells show line numbers, by default. A notebook
+    /// (`shift-l`) or a single cell (`l`) can override this at runtime.
+    ///
+    /// Default: false
+    pub notebook_show_line_numbers: bool,
 }
 
 impl Settings for ReplSettings {
@@ -93,6 +98,7 @@ impl Settings for ReplSettings {
             notebook_reset_execution_time_on_run_all: repl
                 .notebook_reset_execution_time_on_run_all
                 .unwrap_or(false),
+            notebook_show_line_numbers: repl.notebook_show_line_numbers.unwrap_or(false),
         }
     }
 }

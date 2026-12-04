@@ -1574,6 +1574,12 @@ pub struct ReplSettingsContent {
     ///
     /// Default: false
     pub notebook_reset_execution_time_on_run_all: Option<bool>,
+    /// Whether notebook cells show line numbers. This is the default for every
+    /// notebook; `shift-l` in a notebook's command mode overrides it for that
+    /// notebook, and `l` overrides it for the focused cell.
+    ///
+    /// Default: false
+    pub notebook_show_line_numbers: Option<bool>,
 }
 
 /// How a notebook scrolls while "follow running cell" is on.

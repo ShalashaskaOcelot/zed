@@ -18,7 +18,9 @@ use gpui::{
 use language::{Buffer, Language, LanguageRegistry};
 use log;
 use project::{Project, ProjectEntryId, ProjectPath};
-use settings::{NotebookFollowMode, NotebookRunLandingMode, SeedQuerySetting, Settings as _};
+use settings::{
+    NotebookFollowMode, NotebookRunLandingMode, SeedQuerySetting, Settings as _, SettingsStore,
+};
 use ui::{
     CommonAnimationExt, KeyBinding, ScrollAxes, ScrollbarStyle, Scrollbars, Tooltip, WithScrollbar,
     prelude::*,
@@ -37,7 +39,7 @@ use crate::notebook::persistence::{NotebookDb, SerializedNotebook};
 
 use super::{
     Cell, CellEvent, CellExecutionStatus, CellPosition, CellToolbarAction, MarkdownCellEvent,
-    RenderableCell, format_duration,
+    RenderableCell, format_duration, resolve_line_numbers,
 };
 
 use nbformat::v4::CellId;
@@ -71,7 +73,7 @@ use zed_actions::notebook::{
     OpenNotebook, PasteCell, PasteCellAbove, PreviousError, RedoCellOp, ReloadNotebook,
     RestartKernel, Run, RunAll, RunAndAdvance, RunCellAndBelow, RunCellsAbove, SelectAllCells,
     SelectFirstCell, SelectLastCell, SelectNextCell, SelectPreviousCell, SplitCell,
-    ToggleFollowRunningCell, UndoCellOp,
+    ToggleCellLineNumbers, ToggleFollowRunningCell, ToggleNotebookLineNumbers, UndoCellOp,
 };
 
 /// The failed-cell index to move to after `selected`, wrapping to the first
@@ -350,6 +352,12 @@ pub struct NotebookEditor {
     /// loop; `runtime_timer_ticking` says whether it is still alive.
     _runtime_timer: Option<Task<()>>,
     runtime_timer_ticking: bool,
+    /// Line numbers for THIS notebook, overriding
+    /// `repl.notebook_show_line_numbers`; `None` follows the setting. A cell's
+    /// own override still wins over it. Deliberately not persisted — the
+    /// toggles are a per-session view preference, so every notebook opens on
+    /// whatever the setting says rather than on what was pressed last time.
+    line_numbers_override: Option<bool>,
 }
 
 // Unused until the fork adopts upstream's save-through-the-project path,
@@ -546,6 +554,7 @@ impl NotebookEditor {
             kernel_uptime_frozen: None,
             _runtime_timer: None,
             runtime_timer_ticking: false,
+            line_numbers_override: None,
         };
         // Lazy start: don't launch a kernel on open. Show the remembered
         // kernel's name if we can resolve one now (a real launch happens on
@@ -593,7 +602,79 @@ impl NotebookEditor {
         })
         .detach();
 
+        // Cells are built with their gutters off, so the notebook has to push
+        // the resolved line-number state into them — now, and again whenever
+        // `repl.notebook_show_line_numbers` changes under an open notebook.
+        editor.apply_line_numbers(cx);
+        cx.observe_global::<SettingsStore>(|this, cx| {
+            this.apply_line_numbers(cx);
+        })
+        .detach();
+
         editor
+    }
+
+    /// Push the resolved line-number state into every cell's editor, leaving
+    /// each cell's own override intact. Also the catch-up path for cells that
+    /// arrive later (added, reloaded, converted), which are always built with
+    /// their gutters off.
+    fn apply_line_numbers(&mut self, cx: &mut Context<Self>) {
+        let notebook_override = self.line_numbers_override;
+        let setting = ReplSettings::get_global(cx).notebook_show_line_numbers;
+        let cells: Vec<Cell> = self.cell_map.values().cloned().collect();
+        for cell in cells {
+            let cell_override = cell.line_numbers_override(cx);
+            let resolved = resolve_line_numbers(cell_override, notebook_override, setting);
+            cell.apply_line_numbers(cell_override, resolved, cx);
+        }
+    }
+
+    /// Toggles line numbers on the selected cell alone, overriding whatever the
+    /// notebook resolves to.
+    fn toggle_cell_line_numbers(
+        &mut self,
+        _: &ToggleCellLineNumbers,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(cell) = self
+            .cell_order
+            .get(self.selected_cell_index)
+            .and_then(|cell_id| self.cell_map.get(cell_id))
+            .cloned()
+        else {
+            return;
+        };
+
+        let setting = ReplSettings::get_global(cx).notebook_show_line_numbers;
+        let shown = resolve_line_numbers(
+            cell.line_numbers_override(cx),
+            self.line_numbers_override,
+            setting,
+        );
+        cell.apply_line_numbers(Some(!shown), !shown, cx);
+        cx.notify();
+    }
+
+    /// Toggles line numbers for the whole notebook. Per-cell overrides are
+    /// dropped: "the whole notebook" has to mean the whole notebook, and
+    /// without this a cell overridden the other way would sit there
+    /// contradicting the key just pressed, with no obvious way back.
+    fn toggle_notebook_line_numbers(
+        &mut self,
+        _: &ToggleNotebookLineNumbers,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let setting = ReplSettings::get_global(cx).notebook_show_line_numbers;
+        let shown = !resolve_line_numbers(None, self.line_numbers_override, setting);
+        self.line_numbers_override = Some(shown);
+
+        let cells: Vec<Cell> = self.cell_map.values().cloned().collect();
+        for cell in cells {
+            cell.apply_line_numbers(None, shown, cx);
+        }
+        cx.notify();
     }
 
     fn refresh_kernelspecs(&mut self, cx: &mut Context<Self>) {
@@ -1560,6 +1641,7 @@ impl NotebookEditor {
         self.cell_order = cell_order.clone();
         self.original_cell_order = cell_order;
         self.cell_map = cell_map;
+        self.apply_line_numbers(cx);
         self.selected_cell_index = 0;
         self.notebook_mode = NotebookMode::Command;
         self.cell_list = ListState::new(self.cell_order.len(), gpui::ListAlignment::Top, px(1000.));
@@ -3200,6 +3282,7 @@ impl NotebookEditor {
         let index = index.min(self.cell_order.len());
         self.cell_order.insert(index, cell_id.clone());
         self.cell_map.insert(cell_id, cell);
+        self.apply_line_numbers(cx);
         self.selected_cell_index = index;
         // Indices shifted — a stale multi-selection would select wrong cells.
         self.collapse_selection();
@@ -3926,6 +4009,7 @@ impl NotebookEditor {
         }
         self.cell_order[index] = cell_id.clone();
         self.cell_map.insert(cell_id, cell_entity);
+        self.apply_line_numbers(cx);
         self.cell_list.splice(index..index + 1, 1);
         self.selected_cell_index = index;
     }
@@ -5253,6 +5337,8 @@ impl Render for NotebookEditor {
             .on_action(cx.listener(|this, _: &RunAll, window, cx| this.run_cells(window, cx)))
             .on_action(cx.listener(Self::go_to_running_cell))
             .on_action(cx.listener(Self::toggle_follow_running_cell))
+            .on_action(cx.listener(Self::toggle_cell_line_numbers))
+            .on_action(cx.listener(Self::toggle_notebook_line_numbers))
             .on_action(cx.listener(Self::go_to_error))
             .on_action(cx.listener(Self::next_error))
             .on_action(cx.listener(Self::previous_error))
@@ -6652,6 +6738,147 @@ mod tests {
 
         assert_eq!(next_failed_index(&[], 0), None);
         assert_eq!(previous_failed_index(&[], 0), None);
+    }
+
+
+    /// Each key owns one level: `l` writes only the cell's override and
+    /// `shift-l` only the notebook's. The regression this guards against is a
+    /// toggle that reaches down and rewrites the other level's state, which
+    /// would make the resolution order unobservable.
+    #[gpui::test]
+    async fn test_line_number_toggles_flip_only_their_own_level(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let settings_store = SettingsStore::test(cx);
+            cx.set_global(settings_store);
+            theme_settings::init(theme::LoadThemes::JustBase, cx);
+            editor::init(cx);
+        });
+
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(
+            path!("/notebooks"),
+            json!({ "test.ipynb": NOTEBOOK_WITH_MIXED_CELLS }),
+        )
+        .await;
+
+        let project = Project::test(fs.clone(), [path!("/notebooks").as_ref()], cx).await;
+        cx.update(|cx| ReplStore::init(fs.clone(), cx));
+
+        let worktree_id = project.read_with(cx, |project, cx| {
+            project.worktrees(cx).next().unwrap().read(cx).id()
+        });
+
+        let notebook_item = cx
+            .update(|cx| {
+                NotebookItem::try_open(
+                    &project,
+                    &ProjectPath {
+                        worktree_id,
+                        path: rel_path("test.ipynb").into(),
+                    },
+                    cx,
+                )
+                .expect("ipynb files should be openable as notebooks")
+            })
+            .await
+            .expect("notebook should parse");
+
+        let cx = cx.add_empty_window();
+        let notebook = cx.update(|window, cx| {
+            cx.new(|cx| NotebookEditor::new(project.clone(), notebook_item, window, cx))
+        });
+        cx.run_until_parked();
+
+        /// Every cell's own override, in notebook order.
+        fn cell_overrides(notebook: &NotebookEditor, cx: &App) -> Vec<Option<bool>> {
+            notebook
+                .cell_order
+                .iter()
+                .filter_map(|cell_id| notebook.cell_map.get(cell_id))
+                .map(|cell| cell.line_numbers_override(cx))
+                .collect()
+        }
+
+        notebook.read_with(cx, |notebook, cx| {
+            assert_eq!(notebook.line_numbers_override, None);
+            assert_eq!(cell_overrides(notebook, cx), vec![None, None, None]);
+            assert!(
+                !shows_line_numbers(notebook, 0, cx),
+                "the default setting is off, so a freshly opened cell shows nothing"
+            );
+        });
+
+        // `l` writes the CELL level only.
+        notebook.update_in(cx, |notebook, window, cx| {
+            notebook.toggle_cell_line_numbers(&ToggleCellLineNumbers, window, cx)
+        });
+        notebook.read_with(cx, |notebook, cx| {
+            assert_eq!(
+                notebook.line_numbers_override, None,
+                "toggling one cell must not touch the notebook level"
+            );
+            assert_eq!(cell_overrides(notebook, cx), vec![Some(true), None, None]);
+            assert!(shows_line_numbers(notebook, 0, cx));
+            assert!(!shows_line_numbers(notebook, 1, cx));
+        });
+
+        // `shift-l` writes the NOTEBOOK level, and clears cell overrides so
+        // "the whole notebook" means the whole notebook.
+        notebook.update_in(cx, |notebook, window, cx| {
+            notebook.toggle_notebook_line_numbers(&ToggleNotebookLineNumbers, window, cx)
+        });
+        notebook.read_with(cx, |notebook, cx| {
+            assert_eq!(notebook.line_numbers_override, Some(true));
+            assert_eq!(cell_overrides(notebook, cx), vec![None, None, None]);
+            for index in 0..3 {
+                assert!(
+                    shows_line_numbers(notebook, index, cx),
+                    "cell {index} should show numbers with the notebook turned on"
+                );
+            }
+        });
+
+        // A cell can still override the notebook the other way.
+        notebook.update_in(cx, |notebook, window, cx| {
+            notebook.toggle_cell_line_numbers(&ToggleCellLineNumbers, window, cx)
+        });
+        notebook.read_with(cx, |notebook, cx| {
+            assert_eq!(notebook.line_numbers_override, Some(true));
+            assert_eq!(cell_overrides(notebook, cx), vec![Some(false), None, None]);
+            assert!(!shows_line_numbers(notebook, 0, cx));
+            assert!(shows_line_numbers(notebook, 1, cx));
+        });
+
+        // And `shift-l` again turns the notebook back off, clearing that
+        // override along with it.
+        notebook.update_in(cx, |notebook, window, cx| {
+            notebook.toggle_notebook_line_numbers(&ToggleNotebookLineNumbers, window, cx)
+        });
+        notebook.read_with(cx, |notebook, cx| {
+            assert_eq!(notebook.line_numbers_override, Some(false));
+            assert_eq!(cell_overrides(notebook, cx), vec![None, None, None]);
+            for index in 0..3 {
+                assert!(!shows_line_numbers(notebook, index, cx));
+            }
+        });
+    }
+
+    /// Whether the cell at `index` is actually drawing line numbers. Both
+    /// halves matter: numbers are invisible unless the gutter is on, and an
+    /// on gutter with numbers off is just an empty margin.
+    fn shows_line_numbers(notebook: &NotebookEditor, index: usize, cx: &App) -> bool {
+        let cell = notebook
+            .cell_order
+            .get(index)
+            .and_then(|cell_id| notebook.cell_map.get(cell_id))
+            .expect("cell index should exist");
+        let editor = match cell {
+            Cell::Code(code_cell) => code_cell.read(cx).editor().clone(),
+            Cell::Markdown(markdown_cell) => markdown_cell.read(cx).editor().clone(),
+            Cell::Raw(_) => return false,
+        };
+        let editor = editor.read(cx);
+        editor.show_gutter() && editor.line_numbers_enabled(cx)
     }
 
     const NOTEBOOK_WITH_ONE_CODE_CELL: &str = r#"{

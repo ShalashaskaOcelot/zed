@@ -1692,6 +1692,11 @@
       "shift-m": "notebook::JoinCells",
       "home": "notebook::SelectFirstCell",
       "end": "notebook::SelectLastCell",
+      // Jupyter's own convention. Bound in the COMMAND-MODE context only: in
+      // the plain NotebookEditor context the cell editor's own bindings would
+      // shadow them while editing and they would silently do nothing.
+      "l": "notebook::ToggleCellLineNumbers",
+      "shift-l": "notebook::ToggleNotebookLineNumbers",
     },
   },
   {

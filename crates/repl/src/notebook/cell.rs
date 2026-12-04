@@ -187,6 +187,28 @@ impl Clickable for CellControl {
     }
 }
 
+/// Line numbers resolve most-specific-first: the cell's own override, then the
+/// notebook's, then the `repl.notebook_show_line_numbers` setting. `None` at a
+/// level means "no opinion, ask the next one out".
+pub(crate) fn resolve_line_numbers(
+    cell_override: Option<bool>,
+    notebook_override: Option<bool>,
+    setting: bool,
+) -> bool {
+    cell_override.or(notebook_override).unwrap_or(setting)
+}
+
+/// Turning a cell's gutter on to show line numbers brings every other gutter
+/// decoration with it. A notebook cell wants the numbers alone, so the rest are
+/// pinned off once at construction and never reconsidered.
+fn suppress_gutter_decorations(editor: &mut Editor, cx: &mut Context<Editor>) {
+    editor.set_show_line_numbers(false, cx);
+    editor.set_show_breakpoints(false, cx);
+    editor.set_show_code_actions(false, cx);
+    editor.set_show_runnables(false, cx);
+    editor.set_show_git_diff_gutter(false, cx);
+}
+
 /// A notebook cell
 #[derive(Clone)]
 pub enum Cell {
@@ -253,6 +275,32 @@ impl Cell {
             Cell::Code(code_cell) => code_cell.read(cx).to_nbformat_cell(cx),
             Cell::Markdown(markdown_cell) => markdown_cell.read(cx).to_nbformat_cell(cx),
             Cell::Raw(raw_cell) => raw_cell.read(cx).to_nbformat_cell(),
+        }
+    }
+
+    pub(crate) fn line_numbers_override(&self, cx: &App) -> Option<bool> {
+        match self {
+            Cell::Code(code_cell) => code_cell.read(cx).line_numbers_override(),
+            Cell::Markdown(markdown_cell) => markdown_cell.read(cx).line_numbers_override(),
+            Cell::Raw(_) => None,
+        }
+    }
+
+    /// Raw cells have no editor, so there is nothing to show numbers in.
+    pub(crate) fn apply_line_numbers(
+        &self,
+        cell_override: Option<bool>,
+        resolved: bool,
+        cx: &mut App,
+    ) {
+        match self {
+            Cell::Code(code_cell) => code_cell.update(cx, |code_cell, cx| {
+                code_cell.apply_line_numbers(cell_override, resolved, cx)
+            }),
+            Cell::Markdown(markdown_cell) => markdown_cell.update(cx, |markdown_cell, cx| {
+                markdown_cell.apply_line_numbers(cell_override, resolved, cx)
+            }),
+            Cell::Raw(_) => {}
         }
     }
 
@@ -527,6 +575,8 @@ pub struct MarkdownCell {
     editing: bool,
     selected: bool,
     cell_position: Option<CellPosition>,
+    /// This cell's own line-number override. `None` defers to the notebook.
+    line_numbers_override: Option<bool>,
     _editor_subscription: gpui::Subscription,
     _reparse_task: Task<()>,
 }
@@ -571,6 +621,7 @@ impl MarkdownCell {
             );
 
             editor.set_show_gutter(false, cx);
+            suppress_gutter_decorations(&mut editor, cx);
             editor.set_use_modal_editing(true);
             editor.disable_mouse_wheel_zoom();
             // Cells are laid out inside the notebook's list, so following the
@@ -608,6 +659,7 @@ impl MarkdownCell {
             editing: start_editing,
             selected: false,
             cell_position: None,
+            line_numbers_override: None,
             _editor_subscription: editor_subscription,
             _reparse_task: reparse_task,
         }
@@ -615,6 +667,36 @@ impl MarkdownCell {
 
     pub fn editor(&self) -> &Entity<Editor> {
         &self.editor
+    }
+
+    pub(crate) fn line_numbers_override(&self) -> Option<bool> {
+        self.line_numbers_override
+    }
+
+    /// Store this cell's override and show `resolved` in its editor. The
+    /// notebook resolves the value, because only it knows the notebook-level
+    /// override and the setting underneath it.
+    pub(crate) fn apply_line_numbers(
+        &mut self,
+        cell_override: Option<bool>,
+        resolved: bool,
+        cx: &mut Context<Self>,
+    ) {
+        // The notebook re-pushes this on every settings change, so most calls
+        // are no-ops: notifying anyway would re-render every cell of every open
+        // notebook whenever any unrelated setting is touched.
+        if self.line_numbers_override == cell_override
+            && self.editor.read(cx).show_gutter() == resolved
+        {
+            return;
+        }
+
+        self.line_numbers_override = cell_override;
+        self.editor.update(cx, |editor, cx| {
+            editor.set_show_gutter(resolved, cx);
+            editor.set_show_line_numbers(resolved, cx);
+        });
+        cx.notify();
     }
 
     pub fn current_source(&self, cx: &App) -> String {
@@ -838,6 +920,8 @@ pub struct CodeCell {
     outputs: Vec<Output>,
     selected: bool,
     cell_position: Option<CellPosition>,
+    /// This cell's own line-number override. `None` defers to the notebook.
+    line_numbers_override: Option<bool>,
     _language_task: Task<()>,
     _reparse_task: Task<()>,
     execution_start_time: Option<Instant>,
@@ -925,6 +1009,7 @@ impl CodeCell {
             // again would record a real edit, making every cell buffer (and
             // therefore the whole notebook) dirty the moment it opens (bug #32).
             editor.set_show_gutter(false, cx);
+            suppress_gutter_decorations(&mut editor, cx);
             editor.set_use_modal_editing(true);
             editor
         });
@@ -968,6 +1053,7 @@ impl CodeCell {
             outputs,
             selected: false,
             cell_position: None,
+            line_numbers_override: None,
             execution_start_time: None,
             submitted_at: None,
             execution_duration: saved_duration,
@@ -1026,6 +1112,36 @@ impl CodeCell {
 
     pub fn editor(&self) -> &Entity<editor::Editor> {
         &self.editor
+    }
+
+    pub(crate) fn line_numbers_override(&self) -> Option<bool> {
+        self.line_numbers_override
+    }
+
+    /// Store this cell's override and show `resolved` in its editor. The
+    /// notebook resolves the value, because only it knows the notebook-level
+    /// override and the setting underneath it.
+    pub(crate) fn apply_line_numbers(
+        &mut self,
+        cell_override: Option<bool>,
+        resolved: bool,
+        cx: &mut Context<Self>,
+    ) {
+        // The notebook re-pushes this on every settings change, so most calls
+        // are no-ops: notifying anyway would re-render every cell of every open
+        // notebook whenever any unrelated setting is touched.
+        if self.line_numbers_override == cell_override
+            && self.editor.read(cx).show_gutter() == resolved
+        {
+            return;
+        }
+
+        self.line_numbers_override = cell_override;
+        self.editor.update(cx, |editor, cx| {
+            editor.set_show_gutter(resolved, cx);
+            editor.set_show_line_numbers(resolved, cx);
+        });
+        cx.notify();
     }
 
     pub fn current_source(&self, cx: &App) -> String {
@@ -2289,6 +2405,24 @@ mod tests {
     use indoc::indoc;
     use language::LanguageConfig;
     use settings::SettingsStore;
+
+    #[test]
+    fn test_line_numbers_resolve_most_specific_first() {
+        // Nothing overrides: the setting decides.
+        assert!(!resolve_line_numbers(None, None, false));
+        assert!(resolve_line_numbers(None, None, true));
+
+        // The notebook overrides the setting, in both directions.
+        assert!(resolve_line_numbers(None, Some(true), false));
+        assert!(!resolve_line_numbers(None, Some(false), true));
+
+        // The cell overrides the notebook, in both directions, and it wins
+        // even when the notebook and the setting agree against it.
+        assert!(resolve_line_numbers(Some(true), Some(false), false));
+        assert!(!resolve_line_numbers(Some(false), Some(true), true));
+        assert!(resolve_line_numbers(Some(true), None, false));
+        assert!(!resolve_line_numbers(Some(false), None, true));
+    }
 
     fn init_test(cx: &mut TestAppContext) {
         cx.update(|cx| {

@@ -1049,6 +1049,10 @@ pub mod notebook {
             NextError,
             /// Moves to the previous failed cell, wrapping at the start.
             PreviousError,
+            /// Toggles line numbers on the focused cell only.
+            ToggleCellLineNumbers,
+            /// Toggles line numbers for the whole notebook.
+            ToggleNotebookLineNumbers,
         ]
     );
 }

@@ -99,6 +99,10 @@ impl Editor {
         cx.notify();
     }
 
+    pub fn show_gutter(&self) -> bool {
+        self.show_gutter
+    }
+
     pub fn set_show_gutter(&mut self, show_gutter: bool, cx: &mut Context<Self>) {
         self.show_gutter = show_gutter;
         cx.notify();
