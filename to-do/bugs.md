@@ -1025,6 +1025,25 @@ bug's entry here (there is no archive dir; the CHANGELOG + commit is the record)
   That fits the evidence exactly, including why interrupt once seemed to work:
   the user had interrupted and restarted kernels repeatedly before this test, so
   the kernel under test was spawned after the attribute was set.
+- **MAJOR NARROWING 2026-12-07 — the console-event path is the defect.** With
+  the evcxr Rust kernel, a 20-second sleep was interrupted cleanly about 7
+  seconds in. That kernel's kernelspec declares `"interrupt_mode": "message"`,
+  so its interrupt goes down the control channel; Python's ipykernel defaults to
+  `signal`, which is the Windows console-event path. Same notebook UI, same
+  action, same `Session::interrupt`, opposite outcomes.
+  That clears a lot at once: the action wiring, `Session::interrupt`,
+  `kernel.interrupt()` and the message-based control-channel path all work. What
+  does not work is `send_ctrl_c`. It does NOT yet separate the two candidate
+  causes below — the inherited ignore flag and the `ipython kernel` entry
+  point — because both live on that same path.
+- **This also makes the second gap the most valuable fix**, independent of which
+  cause wins. The message path is proven to work on this machine, and the
+  fallback to it currently fires only when `send_ctrl_c` returns `Err`. A kernel
+  that receives the console event and ignores it is indistinguishable from
+  success, so the working path is never tried. Sending the control-channel
+  `interrupt_request` whenever the kernel is still busy a moment after the
+  signal would fix the symptom whichever sub-cause is responsible, and is worth
+  doing even after the root cause is found.
 - **DECISIVE TEST, two minutes:** restart Zed completely, and make the VERY
   FIRST interrupt of the session be on a fresh kernel running `time.sleep(20)`
   — no earlier interrupt, no kernel restart beforehand. If that one works, the

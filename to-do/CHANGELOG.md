@@ -520,5 +520,8 @@ entry rather than archiving it.
   than the log level. The reserved pattern-matching filter was dropped, not
   built — evcxr sends chatter as `stream` messages and errors only as `error`
   messages, so there was nothing to filter. Implemented 2026-08-06; open
-  question answered and archived 2026-12-07.
+  question answered and archived 2026-12-07. CONFIRMED 2026-12-07: a Rust
+  notebook pulling a dependency showed its `Compiling …` chatter as ordinary
+  output, a warning read as a warning, and a genuine compile error and a panic
+  both rendered red.
 

@@ -114,40 +114,6 @@ listed here.
       surviving roots come back, and unsaved items are recovered even if their
       folder is gone (no more whole-session loss over a deleted path).
 
-## Phase 65 — Rust (evcxr) build chatter must not look like errors
-
-Implemented 2026-08-06, archived 2026-12-07 once the open question was
-answered: the user confirmed (2026-12-07, with the caveat that it had been a
-while) that the `ERROR:` entries were in the CONSOLE/log of a debug run, not in
-a cell's output block. That matches the code analysis exactly, so the
-pattern-matching filter the phase held in reserve was dropped rather than built
-— evcxr sends build chatter as ordinary `stream` messages and errors only via
-`error` messages, so there is nothing to filter.
-
-What was fixed: the kernel process reader in `native_kernel.rs` tagged every
-stderr line `log::Level::Error`. evcxr puts ALL build output on stderr, so a
-perfectly successful Rust cell wrote a screenful of `ERROR kernel: …` into
-Zed's log. Kernel stderr now logs at INFO as `kernel stderr: …`, and the
-death-diagnostics tail keys off the stream a line arrived on rather than its
-log level, so a dead kernel still quotes its last words. Genuine failures still
-log at ERROR from the process-exit path.
-
-**These tests need a working evcxr kernel.** The last log from this user showed
-Python kernels only, so if evcxr is not installed these cannot be run — in which
-case the honest options are to install it, or to accept the change on the code
-analysis and tick these off unverified. Say which; do not leave them pending
-forever.
-
-- [ ] Run a Rust cell that compiles cleanly: the compile progress appears as
-      ordinary (non-red) output, or not at all — no `ERROR:` entries, in the
-      cell OR in `zed: open log`.
-- [ ] Run a Rust cell with a genuine compile error: it is shown as an error,
-      the cell goes red, and the kernel-strip failure count picks it up.
-- [ ] Run a Rust cell that emits a `warning:` — it reads as a warning/normal
-      output, not an error.
-- [ ] Python cells are unaffected: a Python `print` to stderr still looks
-      exactly as it did, and Python exceptions still render as errors.
-
 ## Phase 71 — Line numbers per notebook cell
 
 Implemented 2026-12-04 (`504e481b`), archived 2026-12-07. Settings chain,
