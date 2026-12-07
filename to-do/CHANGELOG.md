@@ -512,4 +512,13 @@ entry rather than archiving it.
   picker, gpui's list element) plus two silent auto-merge breakages in the
   notebook's terminal output. Rust 1.98.1 → 1.100.0. 2,298 tests pass, workspace
   clippy clean, kernel picker / smooth scroll / output confirmed in a real build.
+- Phase 65 — Rust (evcxr) build chatter must not look like errors. The flood was
+  never in cell output: the kernel process reader logged every stderr line at
+  `Level::Error`, and evcxr puts all build output on stderr, so a successful
+  Rust cell wrote a screenful of `ERROR kernel: …` into Zed's log. Kernel stderr
+  now logs at INFO, with the death-diagnostics tail keyed off the stream rather
+  than the log level. The reserved pattern-matching filter was dropped, not
+  built — evcxr sends chatter as `stream` messages and errors only as `error`
+  messages, so there was nothing to filter. Implemented 2026-08-06; open
+  question answered and archived 2026-12-07.
 
