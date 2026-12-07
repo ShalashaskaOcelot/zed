@@ -270,7 +270,7 @@ mod windows_interrupt {
     use crate::ResultExt as _;
     use anyhow::{Context as _, Result};
     use windows::Win32::{
-        Foundation::{BOOL, CloseHandle, HANDLE},
+        Foundation::{CloseHandle, HANDLE},
         Security::SECURITY_ATTRIBUTES,
         System::Console::{
             AttachConsole, CTRL_C_EVENT, FreeConsole, GenerateConsoleCtrlEvent,
@@ -292,8 +292,9 @@ mod windows_interrupt {
     ///
     /// Returning TRUE means "handled", which stops the default handler from
     /// terminating the process.
-    unsafe extern "system" fn swallow_ctrl_c(ctrl_type: u32) -> BOOL {
-        // `BOOL: From<bool>`, as used for SECURITY_ATTRIBUTES below.
+    unsafe extern "system" fn swallow_ctrl_c(ctrl_type: u32) -> windows::core::BOOL {
+        // `BOOL` lives in `windows::core`, not `Win32::Foundation`, and
+        // `BOOL: From<bool>` as used for SECURITY_ATTRIBUTES below.
         (ctrl_type == CTRL_C_EVENT).into()
     }
 
