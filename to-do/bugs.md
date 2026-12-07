@@ -1132,3 +1132,49 @@ bug's entry here (there is no archive dir; the CHANGELOG + commit is the record)
     virtualization as the suspected cause.
 - **Fix attempted:** none
 - **Tested:** n/a
+
+## 88. WSL kernel discovery logs ERROR spam with no diagnostic content
+
+**Status:** open
+
+Found 2026-12-07 in a user's debug-run log, which carried NINE copies of:
+
+    ERROR [repl::kernels::wsl_kernel] wsl_kernel_specifications command failed
+
+Pre-existing fork code, untouched by the upstream merge (confirmed by diffing
+`crates/repl/src/kernels/wsl_kernel.rs` across it).
+
+Three separate faults in one line (`wsl_kernel.rs`, in the per-distro task of
+`wsl_kernel_specifications`):
+
+1. **Wrong severity.** The branch fires when `jupyter kernelspec list --json`
+   exits non-zero inside a distro — overwhelmingly because jupyter is not
+   installed there. That is the normal state of a WSL distro, not an error.
+   A user with two distros and no jupyter gets errors on every discovery pass
+   forever. Should be `debug!`, or `info!` at the very most.
+2. **No diagnostic content.** The message names no distro, no exit status and
+   no stderr, so it cannot distinguish "jupyter is not installed" from "the
+   distro is broken" from "bash -l failed". Nine identical lines say nothing
+   about which distro, or whether it was nine distros or one distro nine times.
+3. **Repeats per discovery pass.** Discovery runs several times during startup
+   (and again on refresh), multiplying the noise. Worth logging a given
+   distro's absence of jupyter once per session rather than once per pass.
+
+The sibling branches have the same shape: the parse-error branch does include
+the error and JSON, but also at `error!`, and the spawn-failure branch is
+likewise `error!` for what is usually just "WSL is not installed".
+
+**Fix direction:** drop to `debug!` for the expected cases, and include the
+distro name plus `output.status` and a trimmed `stderr` so the line is worth
+reading when it does matter.
+
+**Not a notebook-functionality bug** — nothing misbehaves, it is purely log
+noise. It earns its entry because the log is the first thing read when a real
+kernel problem is being chased, and nine false errors at the top of it are
+actively misleading.
+
+**Noticed while here, not part of this bug:** `wsl_kernel_specifications` does
+`output.is_err()` then `output.unwrap()` a few lines later. It cannot panic as
+written, but it is the pattern `CLAUDE.md` rules out; a `let Ok(output) = ...
+else` would say the same thing without the unwrap.
+
