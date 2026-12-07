@@ -265,12 +265,17 @@ impl TerminalOutput {
         Self::sanitize_terminal_text(self.terminal.read(cx).get_content())
     }
 
-    /// Text of the active in-place mouse selection, if any. Reflects the last
-    /// frame's terminal sync, which is fresh by the time a copy shortcut
-    /// dispatched after the selection gesture can run.
+    /// Text of the active in-place mouse selection, if any. Built on demand
+    /// from the terminal's current state and cached until the selection
+    /// changes, so it reflects the live selection rather than the last frame's
+    /// sync.
     pub fn selection_text(&self, cx: &App) -> Option<String> {
-        let text = self.terminal.read(cx).last_content.selection_text.clone()?;
-        if text.is_empty() { None } else { Some(text) }
+        let text = self.terminal.read(cx).selection_text()?;
+        if text.is_empty() {
+            None
+        } else {
+            Some(text.to_string())
+        }
     }
 
     fn sanitize_terminal_text(text: String) -> String {
@@ -624,7 +629,7 @@ impl Render for TerminalOutput {
                             if pin_to_top {
                                 terminal.scroll_to_top();
                             }
-                            terminal.sync(window, cx);
+                            terminal.sync(MouseInputMode::LocalSelection, window, cx);
                         });
                         this.update(cx, |this, _| {
                             this.last_synced_bounds = Some(bounds);
