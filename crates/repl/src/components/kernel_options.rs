@@ -5,6 +5,7 @@ use crate::repl_store::ReplStore;
 use gpui::{AnyView, DismissEvent, FontWeight, SharedString, Task};
 use picker::{Picker, PickerDelegate};
 use project::WorktreeId;
+use std::rc::Rc;
 use std::sync::Arc;
 use ui::{
     CommonAnimationExt, ListItem, ListItemSpacing, PopoverMenu, PopoverMenuHandle, PopoverTrigger,
@@ -13,6 +14,10 @@ use ui::{
 
 type OnSelect = Box<dyn Fn(KernelSpecification, &mut Window, &mut App)>;
 type OnDismiss = Box<dyn Fn(&mut Window, &mut App)>;
+/// The picker is rebuilt every time the menu opens, so the delegate's callbacks
+/// are shared rather than owned.
+type SharedOnSelect = Rc<dyn Fn(KernelSpecification, &mut Window, &mut App)>;
+type SharedOnDismiss = Rc<dyn Fn(&mut Window, &mut App)>;
 type OnCreateEnv = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 type OnOpen = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -187,8 +192,8 @@ pub struct KernelPickerDelegate {
     filtered_entries: Vec<KernelPickerEntry>,
     selected_kernelspec: Option<KernelSpecification>,
     selected_index: usize,
-    on_select: OnSelect,
-    on_dismiss: Option<OnDismiss>,
+    on_select: SharedOnSelect,
+    on_dismiss: Option<SharedOnDismiss>,
     on_create_env: Option<OnCreateEnv>,
     /// Which worktree's python discovery this picker's entries came from —
     /// needed to tell "still discovering" from "nothing installed".
@@ -628,100 +633,115 @@ where
     T: PopoverTrigger + ButtonCommon,
     TT: Fn(&mut Window, &mut App) -> AnyView + 'static,
 {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let store_entity = ReplStore::global(cx);
-        store_entity.update(cx, |store, cx| store.ensure_kernelspecs(cx));
-        let store = store_entity.read(cx);
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        ReplStore::global(cx).update(cx, |store, cx| store.ensure_kernelspecs(cx));
 
-        let creating = self.creating.clone();
-        // While an env is building it is the notebook's selection (shown as the
-        // greyed "creating" row): suppress the checkmark on any real kernel.
-        let selected_kernelspec = if creating.is_some() {
-            None
-        } else {
-            match &self.selected_override {
-                Some(selected) => selected.clone(),
-                None => store.active_kernelspec(self.worktree_id, None, cx),
-            }
-        };
-        let all_entries = build_entries_with_creating(
-            store,
-            self.worktree_id,
-            selected_kernelspec.as_ref(),
-            creating.as_deref(),
-        );
-        let selected_index = all_entries
-            .iter()
-            .position(|entry| {
-                if let KernelPickerEntry::Kernel { spec, .. } = entry {
-                    selected_kernelspec.as_ref() == Some(spec)
-                } else {
-                    false
-                }
-            })
-            .unwrap_or_else(|| KernelPickerDelegate::first_selectable_index(&all_entries));
-
-        let selected_for_rebuild = selected_kernelspec.clone();
-        let creating_for_rebuild = creating;
-        let delegate = KernelPickerDelegate {
-            on_select: self.on_select,
-            on_dismiss: self.on_dismiss,
-            on_create_env: self.on_create_env,
-            all_entries: all_entries.clone(),
-            filtered_entries: all_entries,
-            selected_kernelspec,
-            selected_index,
-            worktree_id: self.worktree_id,
-        };
-
+        // Everything below is built when the MENU OPENS, not on every render
+        // (upstream #67825): the quick action bar renders this selector for any
+        // file in a language with a kernel, so building a picker here cost a
+        // fresh query editor and a synchronous key-value store read on every
+        // keystroke and cursor blink. The callbacks become shared rather than
+        // owned because the closure runs once per open.
+        let on_select: SharedOnSelect = self.on_select.into();
+        let on_dismiss: Option<SharedOnDismiss> = self.on_dismiss.map(Rc::from);
+        let on_create_env = self.on_create_env;
+        let selected_override = self.selected_override;
+        let creating = self.creating;
         let worktree_id = self.worktree_id;
-        let picker_view = cx.new(|cx| {
-            // Kernelspec / toolchain discovery is asynchronous, so the picker
-            // may be built (and opened) before any kernels are known. Rebuild
-            // the entries whenever the store updates, so kernels stream into
-            // an already-open picker instead of it staying empty (bug #20).
-            cx.observe_in(
-                &store_entity,
-                window,
-                move |picker: &mut Picker<KernelPickerDelegate>, store, window, cx| {
-                    // Re-inject the creating row on every rebuild so a mid-build
-                    // store refresh doesn't wipe it (bug #20 trap).
-                    let entries = build_entries_with_creating(
-                        store.read(cx),
-                        worktree_id,
-                        selected_for_rebuild.as_ref(),
-                        creating_for_rebuild.as_deref(),
-                    );
-                    if picker.delegate.selected_kernelspec.is_none() {
-                        picker.delegate.selected_index =
-                            KernelPickerDelegate::first_selectable_index(&entries);
-                    }
-                    picker.delegate.all_entries = entries;
-                    // Re-applies the current query over the new entries.
-                    picker.refresh(window, cx);
-                },
-            )
-            .detach();
-
-            Picker::list(delegate, window, cx)
-                .list_measure_all()
-                .popover()
-        });
-
         let on_open = self.on_open;
+
         PopoverMenu::new("kernel-switcher")
             .menu(move |window, cx| {
-                // Opening the picker re-validates the kernel lists (phase
-                // 42): the refresh prunes registered kernelspecs whose env
-                // vanished and picks up newly-created ones; entries stream
-                // into the open picker via the store observer above.
-                ReplStore::global(cx).update(cx, |store, cx| {
+                // Opening the picker re-validates the kernel lists (phase 42):
+                // the refresh prunes registered kernelspecs whose env vanished
+                // and picks up newly-created ones; entries stream into the open
+                // picker via the store observer below.
+                let store_entity = ReplStore::global(cx);
+                store_entity.update(cx, |store, cx| {
                     store.refresh_kernelspecs(cx).detach_and_log_err(cx);
                 });
                 if let Some(on_open) = &on_open {
                     on_open(window, cx);
                 }
-                Some(picker_view.clone())
+
+                let creating = creating.clone();
+                // While an env is building it is the notebook's selection
+                // (shown as the greyed "creating" row): suppress the checkmark
+                // on any real kernel.
+                let selected_kernelspec = if creating.is_some() {
+                    None
+                } else {
+                    match &selected_override {
+                        Some(selected) => selected.clone(),
+                        None => store_entity
+                            .read(cx)
+                            .active_kernelspec(worktree_id, None, cx),
+                    }
+                };
+                let all_entries = build_entries_with_creating(
+                    store_entity.read(cx),
+                    worktree_id,
+                    selected_kernelspec.as_ref(),
+                    creating.as_deref(),
+                );
+                let selected_index = all_entries
+                    .iter()
+                    .position(|entry| {
+                        if let KernelPickerEntry::Kernel { spec, .. } = entry {
+                            selected_kernelspec.as_ref() == Some(spec)
+                        } else {
+                            false
+                        }
+                    })
+                    .unwrap_or_else(|| KernelPickerDelegate::first_selectable_index(&all_entries));
+
+                let selected_for_rebuild = selected_kernelspec.clone();
+                let creating_for_rebuild = creating;
+                let delegate = KernelPickerDelegate {
+                    on_select: on_select.clone(),
+                    on_dismiss: on_dismiss.clone(),
+                    on_create_env: on_create_env.clone(),
+                    all_entries: all_entries.clone(),
+                    filtered_entries: all_entries,
+                    selected_kernelspec,
+                    selected_index,
+                    worktree_id,
+                };
+
+                Some(cx.new(|cx| {
+                    // Kernelspec / toolchain discovery is asynchronous, so the
+                    // picker may be opened before any kernels are known.
+                    // Rebuild the entries whenever the store updates, so
+                    // kernels stream into an already-open picker instead of it
+                    // staying empty (bug #20).
+                    cx.observe_in(
+                        &store_entity,
+                        window,
+                        move |picker: &mut Picker<KernelPickerDelegate>, store, window, cx| {
+                            // Re-inject the creating row on every rebuild so a
+                            // mid-build store refresh doesn't wipe it (bug #20
+                            // trap).
+                            let entries = build_entries_with_creating(
+                                store.read(cx),
+                                worktree_id,
+                                selected_for_rebuild.as_ref(),
+                                creating_for_rebuild.as_deref(),
+                            );
+                            if picker.delegate.selected_kernelspec.is_none() {
+                                picker.delegate.selected_index =
+                                    KernelPickerDelegate::first_selectable_index(&entries);
+                            }
+                            picker.delegate.all_entries = entries;
+                            // Re-applies the current query over the new entries.
+                            picker.refresh(window, cx);
+                        },
+                    )
+                    .detach();
+
+                    Picker::list(delegate, window, cx)
+                        .list_measure_all()
+                        .popover()
+                }))
             })
             .trigger_with_tooltip(self.trigger, self.tooltip)
             .attach(gpui::Anchor::BottomLeft)

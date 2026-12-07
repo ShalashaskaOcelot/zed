@@ -493,7 +493,7 @@ pub trait RenderableCell: Render {
         let is_selected = self.selected();
         div()
             .relative()
-            .h_full()
+            .self_stretch()
             .w(px(GUTTER_WIDTH))
             .child(self.gutter_indicator_bar(cx))
             .when_some(self.control(window, cx), |this, control| {
@@ -1812,7 +1812,7 @@ impl CodeCell {
         let is_selected = self.selected();
         div()
             .relative()
-            .h_full()
+            .self_stretch()
             .w(px(GUTTER_WIDTH))
             // Selecting from the output gutter mirrors the input gutter.
             .on_mouse_down(
@@ -1989,7 +1989,7 @@ impl RenderableCell for CodeCell {
 
         div()
             .relative()
-            .h_full()
+            .self_stretch()
             .w(px(GUTTER_WIDTH))
             // A plain click on the gutter selects the cell in command mode
             // (the run button on top still runs — its click just also selects).
