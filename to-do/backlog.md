@@ -6,6 +6,18 @@ implement directly from here. Completed and scheduled work is not tracked here �
 see the phase files, `CHANGELOG.md`, and git history. Roughly ordered
 high → low within each group.
 
+- Markdown cells should match the code cells' width (user 2026-12-07, with a
+  screenshot). Today a markdown cell runs edge to edge while a code cell sits in
+  an inset, bordered card, so prose is visibly wider than the code above and
+  below it and the column of cells has no common left/right edge. Code cells get
+  their inset from the `pr_6` on the row plus `px_5` on the bordered card in
+  `CodeCell::render` (`cell.rs`); `MarkdownCell::render` has no matching insets.
+  Fix is to give markdown the same horizontal box as code — same gutter gap,
+  same right padding, same content width — WITHOUT giving it the card's border
+  and background, which should stay specific to code. Check the rendered
+  markdown, the markdown editor while editing, and raw cells, which share the
+  layout.
+
 ## PARKED — do NOT auto-promote (user 2026-08-06)
 
 Items in this section are excluded from the "keep 5 phases in rotation" rule.
