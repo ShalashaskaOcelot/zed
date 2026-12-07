@@ -270,7 +270,7 @@ mod windows_interrupt {
     use crate::ResultExt as _;
     use anyhow::{Context as _, Result};
     use windows::Win32::{
-        Foundation::{CloseHandle, HANDLE},
+        Foundation::{BOOL, CloseHandle, HANDLE},
         Security::SECURITY_ATTRIBUTES,
         System::Console::{
             AttachConsole, CTRL_C_EVENT, FreeConsole, GenerateConsoleCtrlEvent,
@@ -278,6 +278,24 @@ mod windows_interrupt {
         },
         System::Threading::{CreateEventW, SetEvent},
     };
+
+    /// Swallows the CTRL_C this process receives while attached to a child's
+    /// console, so broadcasting the event does not kill Zed.
+    ///
+    /// This MUST be a real handler routine rather than
+    /// `SetConsoleCtrlHandler(None, TRUE)`. That call sets the process's
+    /// "ignore CTRL+C" attribute, and Win32 documents that attribute as
+    /// INHERITED BY CHILD PROCESSES — so once Zed had ignored CTRL+C, every
+    /// kernel spawned afterwards inherited the same deafness and could never be
+    /// interrupted again. Handler ROUTINES are not inherited, only that
+    /// attribute is, so a child spawned after this still gets normal handling.
+    ///
+    /// Returning TRUE means "handled", which stops the default handler from
+    /// terminating the process.
+    unsafe extern "system" fn swallow_ctrl_c(ctrl_type: u32) -> BOOL {
+        // `BOOL: From<bool>`, as used for SECURITY_ATTRIBUTES below.
+        (ctrl_type == CTRL_C_EVENT).into()
+    }
 
     /// Delivers a real CTRL_C console event to the console of the process
     /// `pid`. Zed spawns children with `CREATE_NO_WINDOW`, so each gets its
@@ -299,16 +317,18 @@ mod windows_interrupt {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
 
-        // While attached, this process receives the CTRL_C too, and the
-        // DEFAULT console handler exits the process. Permanently ignoring
-        // CTRL_C is safe for a GUI process and avoids a window where the
-        // event could be delivered after a handler reset.
-        static IGNORE_CTRL_C: std::sync::OnceLock<Result<(), windows::core::Error>> =
+        // While attached, this process receives the CTRL_C too, and the DEFAULT
+        // console handler exits the process. Installing the handler once and
+        // leaving it there is still right — it avoids a window where the event
+        // could arrive after a handler reset — but it must be a real handler,
+        // not the NULL/TRUE "ignore" form, which children inherit. See
+        // `swallow_ctrl_c`.
+        static SWALLOW_CTRL_C: std::sync::OnceLock<Result<(), windows::core::Error>> =
             std::sync::OnceLock::new();
-        IGNORE_CTRL_C
-            .get_or_init(|| unsafe { SetConsoleCtrlHandler(None, true) })
+        SWALLOW_CTRL_C
+            .get_or_init(|| unsafe { SetConsoleCtrlHandler(Some(swallow_ctrl_c), true) })
             .as_ref()
-            .map_err(|error| anyhow::anyhow!("failed to ignore CTRL_C in this process: {error}"))?;
+            .map_err(|error| anyhow::anyhow!("failed to handle CTRL_C in this process: {error}"))?;
 
         unsafe {
             AttachConsole(pid).context("failed to attach to the child's console")?;

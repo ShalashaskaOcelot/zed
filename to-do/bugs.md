@@ -942,150 +942,71 @@ bug's entry here (there is no archive dir; the CHANGELOG + commit is the record)
 - **Fix attempted:** none
 - **Tested:** n/a
 
-## 86. Interrupt waits for a blocking call to finish instead of cutting it short
+## 86. Interrupt is ignored by every kernel spawned after the first interrupt
 
-- **Status:** open — and the symptom is now SHARPER than first reported, which
-  may split this into two problems (see the 2026-12-02 update)
-- **Symptom:** (user 2026-11-23, during the phase-72 merge testing) Interrupting
-  a cell no longer stops it immediately: a `time.sleep(10)` interrupted after a
-  second runs the full ten seconds. The fork's intent (commit `0ad52d7f9e`,
-  "Interrupt kernels with an OS signal instead of a control message") is that
-  interrupt is INSTANT even for blocking C calls.
-- **NOT caused by the upstream merge** (verified by diffing `util/process.rs`
-  and `kernels/native_kernel.rs` across the merge): the only interrupt-related
-  change in the whole merge is the fallback message's type path moving from
-  `runtimelib::InterruptRequest` to `jupyter_protocol::InterruptRequest`. The
-  OS-signal path, `Child::spawn_interruptible`, the Windows CTRL_C console
-  event and the `interrupt_mode` dispatch are all untouched, and
-  `native_kernel.rs` still prefers the signal unless the kernelspec declares
-  `interrupt_mode: "message"`.
-- **Prime suspect — the kernel itself refuses Ctrl-C.** The user's own log from
-  the same session contains, from the kernel's stdout:
-  `NOTE: When using the 'ipython kernel' entry point, Ctrl-C will not work.`
-  IPython prints that when the kernel is launched through the `ipython kernel`
-  entry point rather than `python -m ipykernel_launcher`. In that mode the
-  kernel does not install the OS-level handler that makes a console CTRL_C wake
-  a blocking call, so the fork can send a perfectly good signal and the kernel
-  will ignore it — which looks exactly like "interrupt waits".
-  Note the fork's OWN synthesised kernelspecs all use
-  `python -m ipykernel_launcher` (`kernels/mod.rs`, `native_kernel.rs:583`), so
-  a kernel in the bad form is a REGISTERED kernelspec from
-  `jupyter kernelspec list`, not one the fork built.
-- **Update 2026-12-02, and it changes the picture.** The user interrupted a
-  long walk several times. The WORK did stop: a tally that had been climbing
-  continuously stopped changing the moment interrupt was hit, and never moved
-  again. But the CELL never left the running state — the elapsed timer kept
-  counting up past 23, 24, 25 minutes with the spinner still going.
-  So "interrupt does nothing" is wrong. Something reached the kernel and halted
-  the work; what did not happen is the cell being told the execution ended.
-  That points at a SECOND and arguably worse bug: a cell stuck in Running after
-  an interrupt. Consider which of these is really being chased:
-  * The kernel never sent (or Zed never routed) the reply that ends the
-    execution — an `ExecuteReply` with `status: "error"` / `"aborted"`, or the
-    `Status: idle` that should follow. Check the log for iopub traffic after the
-    interrupt, and whether the kernel strip goes back to Idle even though the
-    CELL does not.
-  * The user's code runs the walk with `concurrency=4`, so worker threads are
-    involved. A `KeyboardInterrupt` is delivered to the MAIN thread only; if the
-    main thread is blocked joining workers, the kernel can stay busy with the
-    visible work already stopped — which would match this exactly and would NOT
-    be a Zed bug at all.
-  Tell these apart before touching the interrupt code: if the kernel strip
-  reads Idle while the cell reads Running, it is Zed; if the strip also reads
-  Busy, the kernel really is still busy and the fork is reporting it correctly.
-- **ANSWERED 2026-12-02: the strip read BUSY.** So the "stuck in Running" half
-  is NOT a Zed bug and needs no fix — the kernel genuinely was still busy and
-  the cell showed Running because that was true. Zed was right and the display
-  was honest.
-  It also explains the long walk: that cell runs with `concurrency=4`, and
-  CPython delivers `KeyboardInterrupt` to the MAIN thread only. The visible work
-  stopped (the tally froze) while worker threads, or a main thread blocked
-  joining them, kept the kernel busy. Nothing in the fork can change that; it is
-  how Python threading and interrupts work.
-- **CONFIRMED 2026-12-04 — this is a real defect.** A cell containing only
-  `time.sleep(20)` on an idle kernel, interrupted about FIFTY times, much of it
-  in the first five seconds: it ran the full 20.0s and finished with a tick, not
-  a `KeyboardInterrupt`. A clean completion means no interrupt reached Python at
-  all — this is not a case of the signal arriving and being handled badly.
-- **PRIME SUSPECT: the ignore-CTRL+C attribute is INHERITED BY CHILD
-  PROCESSES.** `send_ctrl_c` (`util/process.rs`) protects Zed from the event it
-  is about to broadcast by calling `SetConsoleCtrlHandler(None, true)`, and does
-  so through a `OnceLock`, i.e. permanently, from the first interrupt onward.
-  The code comments acknowledge the permanence but not the inheritance. Win32
-  documents it plainly: with a NULL handler routine, "a TRUE value causes the
-  calling process to ignore CTRL+C input ... **This attribute of ignoring or
-  handling CTRL+C is inherited by child processes.**"
-  So the sequence is:
-  1. Zed starts; a kernel spawned now inherits NORMAL CTRL+C handling.
-  2. The first interrupt of the session sets the ignore attribute on Zed —
-     permanently. That kernel still responds, because it was spawned earlier.
-  3. Every kernel spawned AFTER that — a restart, a second notebook, a kernel
-     switch — inherits "ignore CTRL+C" and is deaf to `CTRL_C_EVENT` for the
-     rest of the Zed session.
-  That fits the evidence exactly, including why interrupt once seemed to work:
-  the user had interrupted and restarted kernels repeatedly before this test, so
-  the kernel under test was spawned after the attribute was set.
-- **MAJOR NARROWING 2026-12-07 — the console-event path is the defect.** With
-  the evcxr Rust kernel, a 20-second sleep was interrupted cleanly about 7
-  seconds in. That kernel's kernelspec declares `"interrupt_mode": "message"`,
-  so its interrupt goes down the control channel; Python's ipykernel defaults to
-  `signal`, which is the Windows console-event path. Same notebook UI, same
-  action, same `Session::interrupt`, opposite outcomes.
-  That clears a lot at once: the action wiring, `Session::interrupt`,
-  `kernel.interrupt()` and the message-based control-channel path all work. What
-  does not work is `send_ctrl_c`. It does NOT yet separate the two candidate
-  causes below — the inherited ignore flag and the `ipython kernel` entry
-  point — because both live on that same path.
-- **This also makes the second gap the most valuable fix**, independent of which
-  cause wins. The message path is proven to work on this machine, and the
-  fallback to it currently fires only when `send_ctrl_c` returns `Err`. A kernel
-  that receives the console event and ignores it is indistinguishable from
-  success, so the working path is never tried. Sending the control-channel
-  `interrupt_request` whenever the kernel is still busy a moment after the
-  signal would fix the symptom whichever sub-cause is responsible, and is worth
-  doing even after the root cause is found.
-- **DECISIVE TEST, two minutes:** restart Zed completely, and make the VERY
-  FIRST interrupt of the session be on a fresh kernel running `time.sleep(20)`
-  — no earlier interrupt, no kernel restart beforehand. If that one works, the
-  inheritance is the bug and everything else here is a red herring. If it
-  ALSO fails, the attribute is innocent and the `ipython kernel` entry point
-  below is the live suspect.
-- **Likely fix, if the test confirms it:** install a real no-op handler routine
-  instead of `None`/TRUE. A process with an actual handler is not "ignoring"
-  CTRL+C, and handler ROUTINES are not inherited — only the ignore disposition
-  is — so Zed would still survive the event while children keep normal
-  handling. Avoid the obvious alternative of setting and clearing the attribute
-  around each send: that reintroduces exactly the window the current comment
-  says it was made permanent to avoid.
-- **A second, independent gap worth fixing either way:** the message-based
-  fallback only fires when `send_ctrl_c` returns an ERROR. A kernel that
-  receives the event and ignores it is indistinguishable from success, so
-  nothing else is ever tried. "Sent" is not "had any effect". Whatever the
-  cause here, a kernel that is still busy a moment after the signal should get
-  the control-channel `interrupt_request` as well.
-- **What is still genuinely unverified**, and it is the ORIGINAL claim: whether
-  the fork's OS-signal interrupt still cuts short a simple blocking call. Both
-  observations so far are explained by other causes — one by worker threads,
-  and the earlier one possibly by the kernel announcing in the log that it was
-  launched via the `ipython kernel` entry point, where Ctrl-C does not work.
-  **One test settles it:** a cell containing nothing but `time.sleep(30)`, on
-  an otherwise idle kernel, interrupted once after a second or two. If it stops
-  straight away the fork's instant interrupt is intact and this bug is only ever
-  going to be about kernels and threads. If it runs the full thirty seconds,
-  there is a real regression and the two diagnostics above apply.
-- **The two diagnostics that classify the ORIGINAL report:**
-  1. Search the log for `failed to interrupt kernel via OS signal`. PRESENT
-     means the signal path itself broke and this is a real fork bug. ABSENT
-     means the signal was sent fine and the kernel ignored it.
-  2. Check the selected kernel's `kernel.json` argv. `ipython kernel -f
-     {connection_file}` is the bad form; `python -m ipykernel_launcher -f
-     {connection_file}` is the good one.
-- **If it is the kernelspec,** the fix is not in the interrupt code: either
-  prefer/repair the launcher form when the fork registers or adopts a spec, or
-  surface a warning when the selected kernel announces that Ctrl-C will not
-  work, so this is diagnosable without reading the log.
-- **Fix attempted:** none — the two branches need different fixes.
-- **Tested:** n/a
+**Status:** fix attempted - untested
+
+**Two separate things were tangled in this entry. Only one was ever a bug.**
+
+**(a) Worker threads — NOT a Zed bug, and not fixed by anything here.** The
+original report involved a `concurrency=4` run that kept going after interrupt.
+The kernel strip read **Busy**, so the kernel genuinely was busy: CPython
+delivers `KeyboardInterrupt` to the MAIN thread only, and worker threads run to
+completion regardless. Nothing Zed does changes that, and VS Code cannot do it
+either. Restart Kernel remains the escape hatch. This half is closed as
+working-as-intended.
+
+**(b) A single blocking call ignoring interrupt — a real bug, root cause
+found.** `time.sleep(20)` on an idle kernel, interrupted ~50 times, ran the full
+20s and finished with a tick: no `KeyboardInterrupt` reached Python at all.
+
+### What the evidence established
+
+- **2026-12-07, Rust kernel:** a 20s sleep interrupted cleanly at ~7s. That
+  kernelspec declares `"interrupt_mode": "message"`, so it goes down the
+  control channel. This cleared the action wiring, `Session::interrupt`,
+  `kernel.interrupt()` and the message path in one go, leaving `send_ctrl_c`.
+- **2026-12-07, Python on a FRESH Zed:** `time.sleep(50)` interrupted at ~4s
+  with a proper `KeyboardInterrupt` traceback, cell marked Cancelled. The
+  FIRST interrupt of a session works.
+- That combination kills the `ipython kernel` entry-point theory: a kernel that
+  could never receive the event would never work, not work-then-stop. (That log
+  note is about pressing Ctrl-C in the launching terminal, not about a
+  programmatic console event.)
+
+### Root cause
+
+`send_ctrl_c` protected Zed from the event it broadcasts by calling
+`SetConsoleCtrlHandler(None, TRUE)` through a `OnceLock` — permanently, from
+the first interrupt onward. The code comment weighed the permanence but not
+what Win32 documents next: with a NULL handler routine, that call sets the
+process's **ignore CTRL+C attribute, which is INHERITED BY CHILD PROCESSES**.
+
+So: Zed starts, and a kernel spawned now inherits normal handling. The first
+interrupt works AND arms the attribute. Every kernel spawned afterwards — a
+restart, a second notebook, a kernel switch — inherits the deafness and cannot
+be interrupted for the rest of that Zed session. That is exactly the observed
+pattern, including why it looked intermittent.
+
+### Fix attempted 2026-12-07
+
+Replaced the NULL/TRUE form with a real no-op handler routine
+(`swallow_ctrl_c`) that returns TRUE for `CTRL_C_EVENT`. Handler ROUTINES are
+not inherited — only the ignore attribute is — so Zed still survives the event
+it broadcasts while children keep normal handling. Installing it once and
+leaving it is still correct; that part of the original reasoning stands.
+
+**Not compiled on Windows.** This is `#[cfg(windows)]` code and the dev
+container has no Windows target, so the first Windows build is the real check.
+
+### Still worth doing afterwards, independently
+
+The fallback to the message-based interrupt fires only when `send_ctrl_c`
+returns `Err`. A kernel that receives the event and ignores it is
+indistinguishable from success, so the working path is never tried. Sending the
+control-channel `interrupt_request` whenever the kernel is still busy shortly
+after the signal would make this robust whatever else is wrong. Deliberately
+NOT done in the same change: this fix needs to be testable on its own.
 
 ## 87. shift-enter advances but the destination cell loses focus
 

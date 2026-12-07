@@ -47,6 +47,12 @@ here, add a one-line entry to `CHANGELOG.md`, and delete the bug's `bugs.md`
 entry. If a fix failed, leave the bug open with the new finding and keep it
 listed here.
 
+- [ ] Bug #86 — interrupt deaf after the first one. TWO halves, both needed:
+      (1) fresh Zed, run `time.sleep(20)`, interrupt — should stop (this already
+      worked before the fix); (2) WITHOUT restarting Zed, restart the kernel (or
+      open a second notebook), run `time.sleep(20)` again and interrupt — this
+      is the one that used to fail and should now stop too. Worker-thread runs
+      are NOT covered and never will be; that is a CPython limitation.
 - [ ] Bug #88 — WSL kernel discovery log spam. Start Zed with a WSL distro
       installed and open `zed: open log`: there should be NO
       `wsl_kernel_specifications command failed` lines at all now. If you have a
