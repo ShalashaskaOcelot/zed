@@ -1133,3 +1133,34 @@ actively misleading.
 written, but it is the pattern `CLAUDE.md` rules out; a `let Ok(output) = ...
 else` would say the same thing without the unwrap.
 
+## 89. Interrupt leaves queued cells Pending when the kernel does not reply
+
+**Status:** open
+
+Reported with screenshots 2026-12-07. Interrupt was pressed several times during
+a long multi-threaded run; the running cell stayed `Running` with its timer
+ticking, and the cells BEHIND it stayed `Pending` indefinitely. In an earlier
+run of the same notebook, where the kernel did reply promptly, those same cells
+went `Cancelled` as expected.
+
+The difference is where cancellation is triggered from. The queue is dropped by
+the reply path — `notebook: cell errored/aborted; cancelling N queued cell(s)`
+fires when the kernel reports the cell aborted or errored. When the kernel is
+wedged and never sends that reply, nothing drops the queue, so pressing
+interrupt produces no visible change at all: no "interrupting", no cancelled
+queue, nothing. The user cannot tell the keypress registered.
+
+Note this is NOT the same as the cell itself refusing to stop. In the reported
+case the interrupt WAS delivered — the traceback proves it reached the main
+thread — and the kernel then blocked in `ThreadPoolExecutor.shutdown(wait=True)`
+draining about a thousand queued tasks. Zed cannot do anything about that; the
+defect is purely that the UI gives no acknowledgement while it happens.
+
+**Fix direction:** interrupting should drop the LOCAL run queue immediately
+rather than waiting for the kernel's reply — the user's intent to stop the batch
+is unambiguous, and nothing in the queue has been sent to the kernel yet. The
+kernel-strip state should also distinguish "interrupt sent, waiting for the
+kernel" from plain "Busy", so a wedged kernel reads as wedged rather than as
+ordinary work. Worth doing with bug #86's remaining fallback item, since both
+are about an interrupt whose effect is not yet visible.
+
