@@ -558,48 +558,66 @@ pub async fn wsl_kernel_specifications(
                 .output()
                 .await;
 
-            if let Ok(output) = output {
-                if output.status.success() {
-                    let json_str = String::from_utf8_lossy(&output.stdout);
-                    // Use local permissive struct instead of strict KernelSpecsResponse from jupyter-protocol
-                    if let Ok(specs_response) =
-                        serde_json::from_str::<LocalKernelSpecsResponse>(&json_str)
-                    {
-                        return specs_response
-                            .kernelspecs
-                            .into_iter()
-                            .map(|(name, spec)| {
-                                KernelSpecification::WslRemote(WslKernelSpecification {
-                                    name,
-                                    kernelspec: jupyter_protocol::JupyterKernelspec {
-                                        argv: spec.spec.argv,
-                                        display_name: spec.spec.display_name,
-                                        language: spec.spec.language,
-                                        interrupt_mode: spec.spec.interrupt_mode,
-                                        env: spec.spec.env,
-                                        metadata: spec.spec.metadata,
-                                    },
-                                    distro: distro.clone(),
-                                })
-                            })
-                            .collect::<Vec<_>>();
-                    } else if let Err(e) =
-                        serde_json::from_str::<LocalKernelSpecsResponse>(&json_str)
-                    {
-                        log::error!(
-                            "wsl_kernel_specifications parse error: {} \nJSON: {}",
-                            e,
-                            json_str
-                        );
-                    }
-                } else {
-                    log::error!("wsl_kernel_specifications command failed");
+            let output = match output {
+                Ok(output) => output,
+                Err(error) => {
+                    // WSL is not installed, or the distro went away between
+                    // being listed and being queried. Neither is this user's
+                    // problem to hear about.
+                    log::debug!("wsl: could not run jupyter in {distro}: {error}");
+                    return Vec::new();
                 }
-            } else if let Err(e) = output {
-                log::error!("wsl_kernel_specifications command execution failed: {}", e);
+            };
+
+            if !output.status.success() {
+                // Overwhelmingly "jupyter is not installed in this distro",
+                // which is the ordinary state of a WSL distro and not an error:
+                // at error level it meant anyone with a distro and no jupyter
+                // got a stack of failures on every discovery pass, forever.
+                // Logged with the distro and the reason, because the old
+                // message named neither and so could not even tell several
+                // distros apart from one distro retried.
+                log::debug!(
+                    "wsl: no jupyter kernelspecs in {distro} ({}): {}",
+                    output.status,
+                    String::from_utf8_lossy(&output.stderr).trim()
+                );
+                return Vec::new();
             }
 
-            Vec::new()
+            let json_str = String::from_utf8_lossy(&output.stdout);
+            // A permissive local struct rather than jupyter-protocol's strict
+            // KernelSpecsResponse.
+            match serde_json::from_str::<LocalKernelSpecsResponse>(&json_str) {
+                Ok(specs_response) => specs_response
+                    .kernelspecs
+                    .into_iter()
+                    .map(|(name, spec)| {
+                        KernelSpecification::WslRemote(WslKernelSpecification {
+                            name,
+                            kernelspec: jupyter_protocol::JupyterKernelspec {
+                                argv: spec.spec.argv,
+                                display_name: spec.spec.display_name,
+                                language: spec.spec.language,
+                                interrupt_mode: spec.spec.interrupt_mode,
+                                env: spec.spec.env,
+                                metadata: spec.spec.metadata,
+                            },
+                            distro: distro.clone(),
+                        })
+                    })
+                    .collect::<Vec<_>>(),
+                Err(error) => {
+                    // Jupyter ran and produced something unparseable. Unlike
+                    // the case above this is genuinely unexpected and rare, so
+                    // it stays loud — but as a warning, not an error, since
+                    // discovery carries on without this distro.
+                    log::warn!(
+                        "wsl: unparseable kernelspec list from {distro}: {error}\nJSON: {json_str}"
+                    );
+                    Vec::new()
+                }
+            }
         })
     });
 

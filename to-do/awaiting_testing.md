@@ -47,6 +47,10 @@ here, add a one-line entry to `CHANGELOG.md`, and delete the bug's `bugs.md`
 entry. If a fix failed, leave the bug open with the new finding and keep it
 listed here.
 
+- [ ] Bug #88 — WSL kernel discovery log spam. Start Zed with a WSL distro
+      installed and open `zed: open log`: there should be NO
+      `wsl_kernel_specifications command failed` lines at all now. If you have a
+      distro WITH jupyter in it, its kernels should still be offered.
 - [ ] Bug #87 — shift-enter. ANSWERED 2026-12-02: focus is correct, the new
       cell IS the focused one. So the complaint is the cell moving out of VIEW,
       which matches an item declined in August. The open question is now whether

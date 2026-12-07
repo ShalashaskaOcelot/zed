@@ -1154,7 +1154,22 @@ bug's entry here (there is no archive dir; the CHANGELOG + commit is the record)
 
 ## 88. WSL kernel discovery logs ERROR spam with no diagnostic content
 
-**Status:** open
+**Status:** fix attempted - untested
+
+**Fix 2026-12-07.** The per-distro branch in `wsl_kernel_specifications` now
+logs at `debug!` with the distro name, the exit status and the trimmed stderr,
+instead of a bare `error!` naming nothing. "jupyter is not installed in this
+distro" is the ordinary state of a WSL distro, not a failure, so it no longer
+reaches the log at default level at all; the spawn-failure branch (WSL absent)
+went the same way. The parse-failure branch stays loud because jupyter running
+and emitting something unparseable IS unexpected — but as `warn!`, since
+discovery carries on without that distro.
+
+Tidied while there, both called out in the original entry: the response was
+being parsed TWICE, once to match `Ok` and again to get the `Err` for the
+message, and the `if let Ok(..) else if let Err(..)` pair became a plain
+`match`. The `output.is_err()`-then-`unwrap()` pattern a few lines above is
+unrelated to this branch and left alone.
 
 Found 2026-12-07 in a user's debug-run log, which carried NINE copies of:
 
