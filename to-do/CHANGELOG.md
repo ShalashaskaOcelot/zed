@@ -493,3 +493,23 @@ entry rather than archiving it.
   index-anchored primitives instead — End uses `scroll_to_end`, Go to running
   cell uses `scroll_to_item_near_top` — immune to heights above the target.
   `3e96779`. Confirmed 2026-07-23.
+- Phase 71 — Line numbers per notebook cell. `repl.notebook_show_line_numbers`
+  (default off) through the full settings chain, plus in-memory overrides at
+  notebook and cell level resolved most-specific-first; `l` toggles the focused
+  cell and `shift-l` the whole notebook, Jupyter-style, bound in the
+  command-mode context only. The gutter comes back on for numbers alone —
+  breakpoints, code actions, runnables and git markers stay suppressed.
+  `504e481b`. Implemented 2026-12-04; runtime tests in `awaiting_testing.md`.
+- Phase 56 — Notebook cell-list scrollbar. The cell list rendered via the raw
+  gpui `list()` element, which draws no scrollbar, so there had never been one.
+  Wrapped the list column in `custom_scrollbars` tracking the existing
+  `ListState`, placed left of the control sidebar by construction. Two rounds
+  of thumb-styling feedback resolved by adopting `ScrollbarStyle::Editor`.
+  Implemented 2026-07-23, polished 2026-07-30; runtime tests in
+  `awaiting_testing.md`.
+- Upstream merge 2026-12-07 — 279 commits of `zed-industries/zed` merged to
+  `dev` and `main` (`df8def69`). Three conflicts (default settings, the kernel
+  picker, gpui's list element) plus two silent auto-merge breakages in the
+  notebook's terminal output. Rust 1.98.1 → 1.100.0. 2,298 tests pass, workspace
+  clippy clean, kernel picker / smooth scroll / output confirmed in a real build.
+

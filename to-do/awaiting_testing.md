@@ -37,7 +37,6 @@ These are implementation-complete and marked `⚠️ AWAITING USER TESTING` in
 `to-do/`; their test steps are in the phase file itself. Listed here so this
 stays the one place to see everything needing a look.
 
-- [ ] Phase 56 — notebook cell-list scrollbar (user says still needs work)
 
 ## Bug fixes awaiting confirmation
 
@@ -114,6 +113,49 @@ listed here.
       whole workspace folder. Quit and relaunch → the session should restore:
       surviving roots come back, and unsaved items are recovered even if their
       folder is gone (no more whole-session loss over a deleted path).
+
+## Phase 71 — Line numbers per notebook cell
+
+Implemented 2026-12-04 (`504e481b`), archived 2026-12-07. Settings chain,
+per-cell and per-notebook overrides, `l` / `shift-l` in command mode, gutter
+decorations suppressed. Survived the 2026-12-07 upstream merge (repl tests 71).
+
+- [ ] With both settings off (the default), cells look exactly as they do now.
+- [ ] `shift-l` in command mode turns numbers on for the whole notebook; the
+      setting also works from the settings UI and `settings.json`.
+- [ ] `l` toggles the focused cell only, and overrides the notebook-wide setting
+      in both directions (on when the notebook is off, and off when it is on).
+- [ ] Numbers appear for both code and markdown cells while editing, and the
+      cell's text does not jump sideways when they are toggled.
+- [ ] No breakpoint dots, runnable arrows or git markers appear in the cell
+      gutter alongside the numbers.
+
+Expected, not a defect: turning numbers on widens the cell and pushes the code
+right, as in Jupyter and VS Code — reserving the column permanently would indent
+every notebook by default. A defect WOULD be the numbers and the notebook's own
+gutter reading as one double-wide margin.
+
+## Phase 56 — Notebook cell-list scrollbar
+
+Implemented 2026-07-23, polished 2026-07-30, archived 2026-12-07. The phase file
+is gone; this is the whole remaining ledger for it.
+
+Two rounds of feedback were already acted on. The first attempt added
+`thumb_color` / `thumb_padding` knobs and a lighter, padded thumb, which read as
+TOO THIN; the fix was `.style(ScrollbarStyle::Editor)` so it matches the
+editor's scrollbar (wider, full-width thumb, no side gaps). Both tests below are
+re-confirmations after that change, so the older "still needs work" note no
+longer describes the current build.
+
+- [ ] Open a notebook — a vertical scrollbar is visible on the cell list (per
+      your scrollbar visibility setting), sits to the LEFT of the right control
+      bar rather than behind it, tracks scroll position, and drags to scroll.
+- [ ] The thumb now matches the editor's scrollbar in width and has no empty
+      space either side.
+
+Known limitation, not a test failure: the list is virtualized and unmeasured
+cells count as 0 px, so thumb size and position are approximate until cells are
+measured by scrolling, then converge. Same root as bug #45.
 
 ## Phase 44 — Build the user-level Windows installer locally
 
