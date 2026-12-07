@@ -187,6 +187,22 @@ impl Clickable for CellControl {
     }
 }
 
+/// The horizontal box a cell's CONTENT sits in, shared by every cell kind so
+/// the column of cells has one left and one right edge down the page.
+///
+/// Code cells draw a bordered, filled card at these insets; markdown and raw
+/// cells take the same geometry WITHOUT the border colour or background, which
+/// stay specific to code. The 1px border is part of the geometry rather than
+/// decoration — it occupies real width, so content drawn without one would sit
+/// a pixel inboard of the code beside it. A caller that wants the border to
+/// show simply sets `border_color` afterwards.
+///
+/// Both render paths go through here so they cannot drift apart again: the
+/// whole bug was markdown using `p_3` while code used `px_5` plus a border.
+fn cell_content_box<T: Styled>(element: T) -> T {
+    element.px_5().border_1()
+}
+
 /// JupyterLab's metadata key for a collapsed markdown heading, verified
 /// against `@jupyterlab/cells` 4.2.5: a TOP-LEVEL cell metadata key, not one
 /// under `jupyter`. JupyterLab writes `true` when collapsed and DELETES the key
@@ -942,7 +958,11 @@ impl Render for MarkdownCell {
                             div()
                                 .key_context("NotebookCellEditor")
                                 .flex_1()
-                                .p_3()
+                                .py_3()
+                                .map(cell_content_box)
+                                // Same geometry as a code cell, so entering
+                                // edit mode cannot shift the text sideways.
+                                .border_color(cx.theme().colors().border_transparent)
                                 .bg(cx.theme().colors().editor_background)
                                 .rounded_sm()
                                 .child(self.editor.clone())
@@ -989,7 +1009,11 @@ impl Render for MarkdownCell {
                             .id("markdown-content")
                             .size_full()
                             .flex_1()
-                            .p_3()
+                            .py_3()
+                            .map(cell_content_box)
+                            // The geometry only: prose gets no card border or
+                            // background, which stay specific to code cells.
+                            .border_color(cx.theme().colors().border_transparent)
                             .font_ui(cx)
                             .text_size(TextSize::Default.rems(cx))
                             .cursor_pointer()
@@ -2224,9 +2248,8 @@ impl Render for CodeCell {
                                 .size_full()
                                 .flex_1()
                                 .py_3()
-                                .px_5()
+                                .map(cell_content_box)
                                 .rounded_lg()
-                                .border_1()
                                 .border_color(cx.theme().colors().border)
                                 .bg(cx.theme().colors().editor_background)
                                 .map(|this| {
@@ -2485,7 +2508,7 @@ impl Render for RawCell {
             .child(
                 h_flex()
                     .w_full()
-                    .pr_2()
+                    .pr_6()
                     .rounded_xs()
                     .items_start()
                     .gap(DynamicSpacing::Base08.rems(cx))
@@ -2496,7 +2519,9 @@ impl Render for RawCell {
                             .flex()
                             .size_full()
                             .flex_1()
-                            .p_3()
+                            .py_3()
+                            .map(cell_content_box)
+                            .border_color(cx.theme().colors().border_transparent)
                             .font_ui(cx)
                             .text_size(TextSize::Default.rems(cx))
                             .child(self.source.clone()),
