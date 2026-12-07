@@ -187,6 +187,44 @@ impl Clickable for CellControl {
     }
 }
 
+/// JupyterLab's metadata key for a collapsed markdown heading, verified
+/// against `@jupyterlab/cells` 4.2.5: a TOP-LEVEL cell metadata key, not one
+/// under `jupyter`. JupyterLab writes `true` when collapsed and DELETES the key
+/// when expanded rather than writing `false`, so round-tripping a notebook
+/// through Zed must do the same or every expand would dirty the file with a key
+/// JupyterLab never writes.
+pub(crate) const HEADING_COLLAPSED_KEY: &str = "jp-MarkdownHeadingCollapsed";
+
+/// The key the classic `jupyter_contrib_nbextensions` "Collapsible Headings"
+/// extension used. Read for compatibility with older notebooks; never written.
+const LEGACY_HEADING_COLLAPSED_KEY: &str = "heading_collapsed";
+
+/// The markdown ATX heading level of `source` (1-6), or `None` if its first
+/// non-blank line is not a heading.
+///
+/// Deliberately strict in the two ways that bite: `#hashtag` is not a heading
+/// (CommonMark requires a space after the hashes) and seven hashes is not a
+/// heading either. Up to three leading spaces are allowed, as CommonMark says;
+/// four would make it an indented code block.
+pub(crate) fn heading_level(source: &str) -> Option<u8> {
+    let line = source.lines().find(|line| !line.trim().is_empty())?;
+    let indent = line.len() - line.trim_start().len();
+    if indent > 3 {
+        return None;
+    }
+    let rest = line.trim_start();
+    let hashes = rest.bytes().take_while(|byte| *byte == b'#').count();
+    if hashes == 0 || hashes > 6 {
+        return None;
+    }
+    // A heading is "###" alone, or hashes followed by whitespace.
+    match rest[hashes..].chars().next() {
+        None => Some(hashes as u8),
+        Some(next) if next.is_whitespace() => Some(hashes as u8),
+        Some(_) => None,
+    }
+}
+
 /// Line numbers resolve most-specific-first: the cell's own override, then the
 /// notebook's, then the `repl.notebook_show_line_numbers` setting. `None` at a
 /// level means "no opinion, ask the next one out".
@@ -275,6 +313,30 @@ impl Cell {
             Cell::Code(code_cell) => code_cell.read(cx).to_nbformat_cell(cx),
             Cell::Markdown(markdown_cell) => markdown_cell.read(cx).to_nbformat_cell(cx),
             Cell::Raw(raw_cell) => raw_cell.read(cx).to_nbformat_cell(),
+        }
+    }
+
+    /// The markdown heading level of this cell, if it is a heading. Only
+    /// markdown cells can head a group.
+    pub(crate) fn heading_level(&self, cx: &App) -> Option<u8> {
+        match self {
+            Cell::Markdown(markdown_cell) => markdown_cell.read(cx).heading_level(),
+            Cell::Code(_) | Cell::Raw(_) => None,
+        }
+    }
+
+    pub(crate) fn heading_collapsed(&self, cx: &App) -> bool {
+        match self {
+            Cell::Markdown(markdown_cell) => markdown_cell.read(cx).heading_collapsed(),
+            Cell::Code(_) | Cell::Raw(_) => false,
+        }
+    }
+
+    pub(crate) fn set_heading_collapsed(&self, collapsed: bool, cx: &mut App) {
+        if let Cell::Markdown(markdown_cell) = self {
+            markdown_cell.update(cx, |markdown_cell, cx| {
+                markdown_cell.set_heading_collapsed(collapsed, cx)
+            });
         }
     }
 
@@ -577,6 +639,10 @@ pub struct MarkdownCell {
     cell_position: Option<CellPosition>,
     /// This cell's own line-number override. `None` defers to the notebook.
     line_numbers_override: Option<bool>,
+    /// This heading's group is collapsed (phase 41). Only meaningful on a cell
+    /// whose source is a markdown heading; persisted as JupyterLab's
+    /// `jp-MarkdownHeadingCollapsed`.
+    heading_collapsed: bool,
     _editor_subscription: gpui::Subscription,
     _reparse_task: Task<()>,
 }
@@ -648,6 +714,15 @@ impl MarkdownCell {
                 _ => {}
             });
 
+        // JupyterLab's key wins; the classic extension's is read so older
+        // notebooks open collapsed as their author left them.
+        let heading_collapsed = metadata
+            .additional
+            .get(HEADING_COLLAPSED_KEY)
+            .or_else(|| metadata.additional.get(LEGACY_HEADING_COLLAPSED_KEY))
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
+
         let start_editing = source.is_empty();
         Self {
             id,
@@ -660,6 +735,7 @@ impl MarkdownCell {
             selected: false,
             cell_position: None,
             line_numbers_override: None,
+            heading_collapsed,
             _editor_subscription: editor_subscription,
             _reparse_task: reparse_task,
         }
@@ -716,11 +792,47 @@ impl MarkdownCell {
         let source = self.current_source(cx);
         let source_lines: Vec<String> = source.lines().map(|l| format!("{}\n", l)).collect();
 
+        let mut metadata = self.metadata.clone();
+        // Match JupyterLab exactly: `true` when collapsed, key REMOVED when
+        // not. Writing `false` would add a key JupyterLab never writes, so
+        // every expand would show up as a diff in anyone else's notebook.
+        if self.heading_collapsed {
+            metadata
+                .additional
+                .insert(HEADING_COLLAPSED_KEY.to_string(), true.into());
+        } else {
+            metadata.additional.remove(HEADING_COLLAPSED_KEY);
+        }
+        // The classic extension's key is read on load but never written, so a
+        // stale one must go or it would contradict the key above.
+        metadata.additional.remove(LEGACY_HEADING_COLLAPSED_KEY);
+
         nbformat::v4::Cell::Markdown {
             id: self.id.clone(),
-            metadata: self.metadata.clone(),
+            metadata,
             source: source_lines,
             attachments: None,
+        }
+    }
+
+    /// The heading level of this cell, if its source is a markdown heading.
+    ///
+    /// Reads the cached `source` rather than the live buffer: the notebook asks
+    /// this for every cell on every frame to work out what a collapsed heading
+    /// hides, and rebuilding each cell's text from its rope that often is not
+    /// worth it. `reparse_markdown` keeps the cache current.
+    pub(crate) fn heading_level(&self) -> Option<u8> {
+        heading_level(&self.source)
+    }
+
+    pub(crate) fn heading_collapsed(&self) -> bool {
+        self.heading_collapsed
+    }
+
+    pub(crate) fn set_heading_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) {
+        if self.heading_collapsed != collapsed {
+            self.heading_collapsed = collapsed;
+            cx.notify();
         }
     }
 
@@ -2405,6 +2517,30 @@ mod tests {
     use indoc::indoc;
     use language::LanguageConfig;
     use settings::SettingsStore;
+
+    #[test]
+    fn test_heading_level_follows_commonmark() {
+        assert_eq!(heading_level("# One"), Some(1));
+        assert_eq!(heading_level("###### Six"), Some(6));
+        // Hashes alone are a valid empty heading.
+        assert_eq!(heading_level("##"), Some(2));
+        // Up to three spaces of indent is still a heading; four makes it an
+        // indented code block.
+        assert_eq!(heading_level("   # Indented"), Some(1));
+        assert_eq!(heading_level("    # Code block"), None);
+        // The two that actually bite: a hashtag is not a heading, and seven
+        // hashes is not a heading either.
+        assert_eq!(heading_level("#hashtag"), None);
+        assert_eq!(heading_level("####### Seven"), None);
+        // The first NON-BLANK line decides, so leading blank lines are fine.
+        assert_eq!(heading_level("\n\n## After blanks"), Some(2));
+        // Prose, and a heading that is not on the first line, are not headings.
+        assert_eq!(heading_level("Just prose"), None);
+        assert_eq!(heading_level("Prose\n# Later heading"), None);
+        assert_eq!(heading_level(""), None);
+        // Tab after the hashes counts as whitespace.
+        assert_eq!(heading_level("#\tTabbed"), Some(1));
+    }
 
     #[test]
     fn test_line_numbers_resolve_most_specific_first() {

@@ -1632,6 +1632,11 @@
       "y": "notebook::ConvertToCode",
       "shift-m": "notebook::JoinCells",
       "home": "notebook::SelectFirstCell",
+      // Jupyter/JupyterLab bind the heading collapse toggle to the left/right
+      // arrows on a heading; this fork keeps the arrows for cell navigation, so
+      // the toggle gets its own key next to the other command-mode letters.
+      "c": "notebook::ToggleHeadingCollapse",
+      "shift-r": "notebook::RunHeadingGroup",
       "end": "notebook::SelectLastCell",
       // Jupyter's own convention. Bound in the COMMAND-MODE context only: in
       // the plain NotebookEditor context the cell editor's own bindings would

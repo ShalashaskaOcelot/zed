@@ -73,7 +73,8 @@ use zed_actions::notebook::{
     OpenNotebook, PasteCell, PasteCellAbove, PreviousError, RedoCellOp, ReloadNotebook,
     RestartKernel, Run, RunAll, RunAndAdvance, RunCellAndBelow, RunCellsAbove, SelectAllCells,
     SelectFirstCell, SelectLastCell, SelectNextCell, SelectPreviousCell, SplitCell,
-    ToggleCellLineNumbers, ToggleFollowRunningCell, ToggleNotebookLineNumbers, UndoCellOp,
+    RunHeadingGroup, ToggleCellLineNumbers, ToggleFollowRunningCell, ToggleHeadingCollapse,
+    ToggleNotebookLineNumbers, UndoCellOp,
 };
 
 /// The failed-cell index to move to after `selected`, wrapping to the first
@@ -352,6 +353,13 @@ pub struct NotebookEditor {
     /// loop; `runtime_timer_ticking` says whether it is still alive.
     _runtime_timer: Option<Task<()>>,
     runtime_timer_ticking: bool,
+    /// Per index, whether a collapsed heading above it is hiding it (phase 41).
+    /// Recomputed each render. Hidden cells keep their index and their place in
+    /// `cell_order` and render as nothing, rather than being spliced out of the
+    /// list: every one of this type's index-keyed structures — the selection,
+    /// the run queue, the undo stack — assumes list index equals `cell_order`
+    /// index, and renumbering around holes is how that bookkeeping gets broken.
+    hidden_cells: Vec<bool>,
     /// Line numbers for THIS notebook, overriding
     /// `repl.notebook_show_line_numbers`; `None` follows the setting. A cell's
     /// own override still wins over it. Deliberately not persisted — the
@@ -554,6 +562,7 @@ impl NotebookEditor {
             kernel_uptime_frozen: None,
             _runtime_timer: None,
             runtime_timer_ticking: false,
+            hidden_cells: Vec::new(),
             line_numbers_override: None,
         };
         // Lazy start: don't launch a kernel on open. Show the remembered
@@ -612,6 +621,131 @@ impl NotebookEditor {
         .detach();
 
         editor
+    }
+
+    /// The cells a heading at `index` owns: everything after it up to the next
+    /// heading of equal or SHALLOWER level, which starts a new section.
+    /// JupyterLab's model, so no new metadata is needed and existing notebooks
+    /// group correctly. Empty when the cell is not a heading.
+    fn heading_group(&self, index: usize, cx: &App) -> Range<usize> {
+        let level_at = |index: usize| -> Option<u8> {
+            self.cell_order
+                .get(index)
+                .and_then(|cell_id| self.cell_map.get(cell_id))
+                .and_then(|cell| cell.heading_level(cx))
+        };
+
+        let Some(level) = level_at(index) else {
+            return index + 1..index + 1;
+        };
+
+        let mut end = index + 1;
+        while end < self.cell_order.len() {
+            if level_at(end).is_some_and(|next| next <= level) {
+                break;
+            }
+            end += 1;
+        }
+        index + 1..end
+    }
+
+    /// Mark every cell hidden by a collapsed heading, in one pass.
+    ///
+    /// The stack holds the levels of the collapsed headings currently in force.
+    /// A heading first ENDS any heading at its own level or shallower, then is
+    /// itself hidden if a deeper collapsed heading still applies — which is
+    /// what makes nested collapsed sections behave.
+    fn refresh_hidden_cells(&mut self, cx: &App) {
+        let count = self.cell_order.len();
+        let mut hidden = vec![false; count];
+        let mut collapsed_levels: Vec<u8> = Vec::new();
+
+        for index in 0..count {
+            let Some(cell) = self
+                .cell_order
+                .get(index)
+                .and_then(|cell_id| self.cell_map.get(cell_id))
+            else {
+                continue;
+            };
+            let level = cell.heading_level(cx);
+
+            if let Some(level) = level {
+                while collapsed_levels.last().is_some_and(|open| *open >= level) {
+                    collapsed_levels.pop();
+                }
+            }
+
+            hidden[index] = !collapsed_levels.is_empty();
+
+            if let Some(level) = level
+                && cell.heading_collapsed(cx)
+            {
+                collapsed_levels.push(level);
+            }
+        }
+
+        self.hidden_cells = hidden;
+    }
+
+    fn is_hidden(&self, index: usize) -> bool {
+        self.hidden_cells.get(index).copied().unwrap_or(false)
+    }
+
+    /// Collapse or expand the selected heading. A no-op on a cell that is not a
+    /// markdown heading, so the key is harmless anywhere else.
+    fn toggle_heading_collapse(
+        &mut self,
+        _: &ToggleHeadingCollapse,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let index = self.selected_cell_index;
+        let Some(cell) = self
+            .cell_order
+            .get(index)
+            .and_then(|cell_id| self.cell_map.get(cell_id))
+            .cloned()
+        else {
+            return;
+        };
+        if cell.heading_level(cx).is_none() {
+            return;
+        }
+
+        let collapsed = !cell.heading_collapsed(cx);
+        cell.set_heading_collapsed(collapsed, cx);
+        self.refresh_hidden_cells(cx);
+        // Collapsing marks the notebook dirty: the state is persisted to the
+        // .ipynb, so it is a real document change, not a view preference.
+        self.execution_state_changed = true;
+        cx.notify();
+    }
+
+    /// Expand every collapsed heading that is hiding `index`, so a structural
+    /// edit never lands on a cell the user cannot see. The simplest version of
+    /// the v1 rule in the phase: auto-expand before structural edits.
+    fn reveal_cell(&mut self, index: usize, cx: &mut Context<Self>) {
+        if !self.is_hidden(index) {
+            return;
+        }
+        for heading in (0..index).rev() {
+            let Some(cell) = self
+                .cell_order
+                .get(heading)
+                .and_then(|cell_id| self.cell_map.get(cell_id))
+                .cloned()
+            else {
+                continue;
+            };
+            if cell.heading_level(cx).is_some()
+                && cell.heading_collapsed(cx)
+                && self.heading_group(heading, cx).contains(&index)
+            {
+                cell.set_heading_collapsed(false, cx);
+            }
+        }
+        self.refresh_hidden_cells(cx);
     }
 
     /// Push the resolved line-number state into every cell's editor, leaving
@@ -4200,6 +4334,26 @@ impl NotebookEditor {
         self.run_cell_batch(cells, window, cx);
     }
 
+    /// Runs the selected heading's section: the heading itself contributes no
+    /// code, so this is its group. Reuses the sequential run queue, so a
+    /// failure stops the rest exactly as it does for Run All.
+    fn run_heading_group(
+        &mut self,
+        _: &RunHeadingGroup,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let index = self.selected_cell_index;
+        let group = self.heading_group(index, cx);
+        if group.is_empty() {
+            return;
+        }
+        let Some(cells) = self.cell_order.get(group).map(<[CellId]>::to_vec) else {
+            return;
+        };
+        self.run_cell_batch(cells, window, cx);
+    }
+
     fn cell_count(&self) -> usize {
         self.cell_map.len()
     }
@@ -4384,6 +4538,12 @@ impl NotebookEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Anything that selects a cell programmatically — go to error, go to
+        // running cell, follow mode, search — can land inside a collapsed
+        // section. Selecting a cell that draws nothing would strand the user,
+        // so open whatever is hiding it first.
+        self.reveal_cell(index, cx);
+
         self.selected_cell_index = index;
         self.collapse_selection();
         let current_index = self.selected_cell_index;
@@ -4414,11 +4574,19 @@ impl NotebookEditor {
         let count = self.cell_count();
         if count > 0 {
             let index = self.selected_index();
-            let ix = if index == count - 1 {
-                count - 1
-            } else {
-                index + 1
-            };
+            // Step over anything a collapsed heading is hiding: landing on a
+            // cell that draws nothing would look like the key did nothing.
+            let mut ix = index;
+            while ix + 1 < count {
+                ix += 1;
+                if !self.is_hidden(ix) {
+                    break;
+                }
+            }
+            // Only hidden cells below: stay put rather than select one.
+            if self.is_hidden(ix) {
+                ix = index;
+            }
             // Command-mode cell navigation (`SelectOnly`) reveals the whole
             // cell, top-aligned — you are choosing a CELL, so showing as much
             // of it as possible is what you want. Crossing a cell boundary
@@ -4450,7 +4618,16 @@ impl NotebookEditor {
         let count = self.cell_count();
         if count > 0 {
             let index = self.selected_index();
-            let ix = if index == 0 { 0 } else { index - 1 };
+            let mut ix = index;
+            while ix > 0 {
+                ix -= 1;
+                if !self.is_hidden(ix) {
+                    break;
+                }
+            }
+            if self.is_hidden(ix) {
+                ix = index;
+            }
             // Command-mode cell navigation (`SelectOnly`) reveals the whole
             // cell, top-aligned — you are choosing a CELL, so showing as much
             // of it as possible is what you want. Crossing a cell boundary
@@ -5208,6 +5385,7 @@ impl NotebookEditor {
         // output growing in the cells above can't quietly carry the running cell
         // off the bottom of the screen.
         self.maintain_page_follow(cx);
+        self.refresh_hidden_cells(cx);
         list(self.cell_list.clone(), move |index, window, cx| {
             view.update(cx, |this, cx| {
                 let cell_id = &this.cell_order[index];
@@ -5274,6 +5452,12 @@ impl NotebookEditor {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        if self.is_hidden(index) {
+            // Still an item in the list, so every index keeps its meaning; it
+            // simply has no height.
+            return div().into_any_element();
+        }
+
         let cell_position = self.cell_position(index);
 
         let is_selected = self.is_index_selected(index);
@@ -5291,7 +5475,21 @@ impl NotebookEditor {
                     cell.set_selected(is_selected)
                         .set_cell_position(cell_position);
                 });
-                cell.clone().into_any_element()
+                let rendered = cell.clone().into_any_element();
+                // A collapsed section is otherwise INVISIBLE — its cells draw
+                // nothing, so without this the notebook just appears to have
+                // lost them. The summary row is the only thing saying where
+                // they went and how to get them back.
+                let hidden = self.heading_group(index, cx).len();
+                if cell.read(cx).heading_collapsed() && hidden > 0 {
+                    v_flex()
+                        .w_full()
+                        .child(rendered)
+                        .child(self.render_collapsed_summary(index, hidden, cx))
+                        .into_any_element()
+                } else {
+                    rendered
+                }
             }
             Cell::Raw(cell) => {
                 cell.update(cx, |cell, _cx| {
@@ -5301,6 +5499,37 @@ impl NotebookEditor {
                 cell.clone().into_any_element()
             }
         }
+    }
+
+    /// The "N cells hidden" row under a collapsed heading. Clicking it expands
+    /// the section, so the summary is also the way back without the keyboard.
+    fn render_collapsed_summary(
+        &self,
+        index: usize,
+        hidden: usize,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let label = if hidden == 1 {
+            "1 cell hidden".to_string()
+        } else {
+            format!("{hidden} cells hidden")
+        };
+
+        h_flex()
+            .id(("collapsed-heading-summary", index))
+            .w_full()
+            .pl(px(GUTTER_WIDTH))
+            .pr_6()
+            .pb_2()
+            .gap_1p5()
+            .items_center()
+            .cursor_pointer()
+            .child(Icon::new(IconName::ChevronRight).size(IconSize::XSmall).color(Color::Muted))
+            .child(Label::new(label).size(LabelSize::Small).color(Color::Muted))
+            .on_click(cx.listener(move |this, _event, window, cx| {
+                this.set_selected_index(index, false, window, cx);
+                this.toggle_heading_collapse(&ToggleHeadingCollapse, window, cx);
+            }))
     }
 }
 
@@ -5337,6 +5566,8 @@ impl Render for NotebookEditor {
             .on_action(cx.listener(|this, _: &RunAll, window, cx| this.run_cells(window, cx)))
             .on_action(cx.listener(Self::go_to_running_cell))
             .on_action(cx.listener(Self::toggle_follow_running_cell))
+            .on_action(cx.listener(Self::toggle_heading_collapse))
+            .on_action(cx.listener(Self::run_heading_group))
             .on_action(cx.listener(Self::toggle_cell_line_numbers))
             .on_action(cx.listener(Self::toggle_notebook_line_numbers))
             .on_action(cx.listener(Self::go_to_error))

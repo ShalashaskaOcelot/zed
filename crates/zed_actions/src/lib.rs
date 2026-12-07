@@ -1057,6 +1057,10 @@ pub mod notebook {
             ToggleCellLineNumbers,
             /// Toggles line numbers for the whole notebook.
             ToggleNotebookLineNumbers,
+            /// Collapses or expands the selected markdown heading's section.
+            ToggleHeadingCollapse,
+            /// Runs every cell in the selected heading's section.
+            RunHeadingGroup,
         ]
     );
 }
