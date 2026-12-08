@@ -988,6 +988,21 @@ restart, a second notebook, a kernel switch — inherits the deafness and cannot
 be interrupted for the rest of that Zed session. That is exactly the observed
 pattern, including why it looked intermittent.
 
+### Regression from the first attempt, fixed 2026-12-08
+
+The first version of the handler returned TRUE only for `CTRL_C_EVENT` and
+FALSE for every other control type. FALSE means "run the default handler", and
+the default for `CTRL_CLOSE_EVENT`, `CTRL_LOGOFF_EVENT` and
+`CTRL_SHUTDOWN_EVENT` is to TERMINATE THE PROCESS. While attached to a kernel's
+console Zed receives that console's events too, so a kernel exiting — or its
+console closing — took Zed down with it. The user saw the whole app die on
+interrupt in a RELEASE build while the same commit in debug was fine, which fits:
+release reaches the exit sooner and lands inside the attached window more often.
+
+Now returns TRUE for every control type, matching `crates/sandbox`, which
+installs its handler the same way and for the same reason. That precedent was in
+the tree and should have been followed the first time.
+
 ### Fix attempted 2026-12-07
 
 Replaced the NULL/TRUE form with a real no-op handler routine
