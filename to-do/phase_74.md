@@ -1,6 +1,9 @@
 # Phase 74 — Markdown cells share the code cells' width
 
-⚠️ AWAITING USER TESTING — implemented 2026-12-07.
+⚠️ AWAITING USER TESTING — first attempt 2026-12-07 did NOT fix it; second
+attempt 2026-12-08. Kept open rather than archived, per the rule that a change
+to existing behaviour stays open until the change is confirmed to have taken
+effect.
 
 Kind: **change to existing behaviour** — the deliverable IS the change, so this
 stays open until the user confirms markdown actually lines up with code.
@@ -72,12 +75,33 @@ cells get no border colour and no background; the card look stays code-only.
 Raw cells also had `pr_2` on their row where every other cell kind had `pr_6`,
 so they were wider on the right as well. Now `pr_6` like the rest.
 
-**Uncertainty worth flagging at test time.** By code inspection the gap was
-`px_5` + 1px against `p_3`, about 9px a side. The screenshot that prompted this
-looked like a bigger difference than that. If markdown and code still do not
-line up after this change, the remaining delta has a second cause that static
-reading did not reveal — say so rather than assuming this fixed it, and it
-becomes its own item.
+**That uncertainty was justified — the first attempt did not fix it.** The
+reported symptom afterwards was markdown sometimes left of the code, sometimes
+right of it, varying cell to cell in one notebook with "no rhyme or reason". A
+guess that it tracked markdown-after-markdown versus markdown-after-code was
+put to the user and disproved immediately.
+
+## Root cause, 2026-12-08
+
+**The gutter could shrink.** `RenderableCell::gutter` is
+`div().relative().self_stretch().w(px(GUTTER_WIDTH))` with no
+`flex_shrink_0()`, so it was a flex item with the default shrink of 1. A flex
+item also defaults to `min-width: auto`, meaning it will not shrink below its
+min-content width — so a cell whose content has a large min-content width (long
+unbreakable prose in markdown, a long line in a code editor) could not shrink,
+and the GUTTER absorbed the overflow instead.
+
+Every cell therefore indented by an amount that depended on its own content,
+which is exactly the reported randomness, in both directions: a markdown cell
+with long prose squeezed its gutter and sat left of the code, while a code cell
+with long lines squeezed ITS gutter and sat left of the markdown.
+
+The first attempt equalised the content PADDING, which was a real difference and
+worth keeping, but padding was never the variable part.
+
+Fix: `flex_shrink_0()` on the gutter so the rail is fixed, and `min_w_0()` in
+`cell_content_box` so content shrinks and scrolls or wraps inside the cell
+instead of widening the row.
 
 ## Risks / gaps
 

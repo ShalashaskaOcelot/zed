@@ -200,7 +200,11 @@ impl Clickable for CellControl {
 /// Both render paths go through here so they cannot drift apart again: the
 /// whole bug was markdown using `p_3` while code used `px_5` plus a border.
 fn cell_content_box<T: Styled>(element: T) -> T {
-    element.px_5().border_1()
+    // `min_w_0` is the other half of the fixed gutter: a flex item defaults to
+    // `min-width: auto`, meaning it refuses to shrink below its min-content
+    // width. Long content would then widen the row and push the gutter around.
+    // With both, every cell's content starts at the same x whatever is in it.
+    element.px_5().border_1().min_w_0()
 }
 
 /// JupyterLab's metadata key for a collapsed markdown heading, verified
@@ -573,6 +577,13 @@ pub trait RenderableCell: Render {
             .relative()
             .self_stretch()
             .w(px(GUTTER_WIDTH))
+            // The gutter is a fixed rail. Without this it is a flex item with
+            // the default shrink of 1, so any cell whose content cannot shrink
+            // below its min-content width — long prose in markdown, a long line
+            // in a code editor — squeezes its OWN gutter instead. Every cell
+            // then indents by a different amount depending on what is in it,
+            // which is why the column of cells had no common left edge.
+            .flex_shrink_0()
             .child(self.gutter_indicator_bar(cx))
             .when_some(self.control(window, cx), |this, control| {
                 this.child(
